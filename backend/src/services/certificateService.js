@@ -485,6 +485,8 @@ export function serializeCertificate(certificate, { includeHtml = false } = {}) 
     cohortEndDateSnapshot: certificate.cohortEndDateSnapshot,
     mentorApprovedBy: certificate.mentorApprovedBy,
     mentorApprovedAt: certificate.mentorApprovedAt,
+    adminApprovedBy: certificate.adminApprovedBy,
+    adminApprovedAt: certificate.adminApprovedAt,
     mentorNotes: certificate.mentorNotes,
     status: certificate.status,
     certificateNumber: certificate.certificateNumber,

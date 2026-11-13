@@ -8,12 +8,14 @@ const certificateSchema = new mongoose.Schema(
     cohortTitleSnapshot: { type: String, trim: true },
     cohortStartDateSnapshot: { type: Date },
     cohortEndDateSnapshot: { type: Date },
-    mentorApprovedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    mentorApprovedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
     mentorApprovedAt: { type: Date, default: Date.now },
+    adminApprovedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    adminApprovedAt: { type: Date },
     mentorNotes: { type: String },
     status: {
       type: String,
-      enum: ["mentorApproved", "issued", "revoked"],
+      enum: ["mentorApproved", "adminApproved", "issued", "revoked"],
       default: "mentorApproved",
       index: true
     },

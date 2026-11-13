@@ -163,14 +163,14 @@ export const updateSupportTicketSchema = z.object({
 
 export const listNotificationsSchema = z.object({
   query: paginationQuerySchema.extend({
-    type: z.enum(["announcement", "assignment", "booking", "support", "reminder", "question", "system"]).optional(),
+    type: z.enum(["announcement", "assignment", "booking", "support", "reminder", "question", "graduation", "system"]).optional(),
     recipient: objectIdSchema.optional()
   })
 });
 
 export const listAnnouncementsSchema = z.object({
   query: paginationQuerySchema.extend({
-    type: z.enum(["announcement", "assignment", "booking", "support", "reminder", "system"]).optional(),
+    type: z.enum(["announcement", "assignment", "booking", "support", "reminder", "graduation", "system"]).optional(),
     channel: z.enum(["platform", "email", "both"]).optional()
   })
 });
@@ -185,12 +185,12 @@ export const createAnnouncementSchema = z.object({
   body: z.object({
     title: z.string().trim().min(2),
     message: z.string().trim().min(5),
-    type: z.enum(["announcement", "assignment", "booking", "support", "reminder", "system"]).default("announcement"),
+    type: z.enum(["announcement", "assignment", "booking", "support", "reminder", "graduation", "system"]).default("announcement"),
     channel: z.enum(["platform", "email", "both"]).default("platform"),
     previewText: z.preprocess(emptyToUndefined, z.string().trim().max(180).optional()),
     ctaLabel: z.preprocess(emptyToUndefined, z.string().trim().max(80).optional()),
     ctaUrl: z.preprocess(emptyToUndefined, httpUrlSchema.optional()),
-    targetType: z.enum(["all", "cohort", "role", "user"]).default("all"),
+    targetType: z.enum(["all", "cohort", "role", "user", "graduates"]).default("all"),
     cohort: z.preprocess(emptyToUndefined, objectIdSchema.optional()),
     role: z.enum(["student", "mentor", "admin", "adminManager", "superAdmin"]).optional(),
     recipient: z.preprocess(emptyToUndefined, objectIdSchema.optional())

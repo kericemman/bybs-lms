@@ -66,6 +66,10 @@ function messageStartsWithGreeting(message = "") {
   return /^(hi|hello|dear)\b/i.test(firstLine || "");
 }
 
+function displayAnnouncementType(type = "announcement") {
+  return String(type).replace(/([A-Z])/g, " $1").replace(/^\w/, (character) => character.toUpperCase());
+}
+
 function renderInline(text = "") {
   let output = escapeHtml(text);
   output = output.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
@@ -178,7 +182,7 @@ export function buildAnnouncementEmailHtml({
             </tr>
             <tr>
               <td style="padding:16px;">
-                <div style="color:#B76E79;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;">${escapeHtml(type || "announcement")}</div>
+                <div style="color:#B76E79;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;">${escapeHtml(displayAnnouncementType(type))}</div>
                 <h1 style="margin:10px 0 8px;color:#10233F;font-size:26px;line-height:1.25;">${escapeHtml(title)}</h1>
                 ${previewText ? `<p style="margin:0 0 12px;color:#6B7280;font-size:14px;line-height:1.6;">${escapeHtml(previewText)}</p>` : ""}
                 <div style="border-top:1px solid #E5E7EB;padding-top:12px;">

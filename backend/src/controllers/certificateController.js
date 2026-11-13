@@ -20,6 +20,7 @@ function certificatePopulate(query) {
     .populate("student", "name email phone status cohort profileImage")
     .populate("cohort", "title status startDate endDate")
     .populate("mentorApprovedBy", "name email")
+    .populate("adminApprovedBy", "name email role")
     .populate("issuedBy", "name email role")
     .populate("revokedBy", "name email role");
 }
@@ -28,6 +29,7 @@ async function populateCertificate(certificate) {
   await certificate.populate("student", "name email phone status cohort profileImage");
   await certificate.populate("cohort", "title status startDate endDate");
   await certificate.populate("mentorApprovedBy", "name email");
+  await certificate.populate("adminApprovedBy", "name email role");
   await certificate.populate("issuedBy", "name email role");
   await certificate.populate("revokedBy", "name email role");
   return certificate;
@@ -136,6 +138,72 @@ export const listAdminCertificates = asyncHandler(async (req, res) => {
   }));
 });
 
+export const approveStudentForGraduation = asyncHandler(async (req, res) => {
+  const student = await User.findOne({
+    _id: req.params.id,
+    role: "student",
+    status: { $in: ["active", "completed"] }
+  })
+    .select("name email status cohort")
+    .populate("cohort", "title startDate endDate");
+
+  if (!student) throw new ApiError(404, "Active mentee not found");
+  if (!student.cohort?._id) throw new ApiError(409, "Assign this mentee to a cohort before approving graduation");
+
+  const currentProgress = await calculateStudentProgress(student);
+  if (!currentProgress.graduationReady) {
+    throw new ApiError(409, `This mentee is not graduation-ready. Current progress is ${currentProgress.progress}%.`);
+  }
+
+  let certificate = await Certificate.findOne({ student: student._id });
+  if (certificate?.status === "issued") {
+    await populateCertificate(certificate);
+    res.json({ data: await serializeCertificateForAdmin(certificate), alreadyIssued: true });
+    return;
+  }
+  if (certificate?.status === "revoked") {
+    throw new ApiError(409, "This certificate was revoked. Contact a super admin before approving it again.");
+  }
+
+  const approvedAt = new Date();
+  if (!certificate) {
+    certificate = new Certificate({
+      student: student._id,
+      cohort: student.cohort._id,
+      status: "adminApproved",
+      adminApprovedBy: req.user._id,
+      adminApprovedAt: approvedAt,
+      progressSnapshot: progressSnapshot(currentProgress)
+    });
+  } else {
+    certificate.cohort = student.cohort._id;
+    certificate.status = "adminApproved";
+    certificate.adminApprovedBy = req.user._id;
+    certificate.adminApprovedAt = approvedAt;
+    certificate.progressSnapshot = progressSnapshot(currentProgress);
+  }
+
+  try {
+    await certificate.save();
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+    certificate = await Certificate.findOne({ student: student._id });
+    if (!certificate) throw error;
+    if (certificate.status === "revoked") throw new ApiError(409, "This certificate was revoked by admin");
+    if (certificate.status !== "issued") {
+      certificate.cohort = student.cohort._id;
+      certificate.status = "adminApproved";
+      certificate.adminApprovedBy = req.user._id;
+      certificate.adminApprovedAt = approvedAt;
+      certificate.progressSnapshot = progressSnapshot(currentProgress);
+      await certificate.save();
+    }
+  }
+
+  await populateCertificate(certificate);
+  res.json({ data: await serializeCertificateForAdmin(certificate), alreadyIssued: certificate.status === "issued" });
+});
+
 export const issueCertificate = asyncHandler(async (req, res) => {
   const certificate = await Certificate.findById(req.params.id);
 
@@ -145,6 +213,9 @@ export const issueCertificate = asyncHandler(async (req, res) => {
 
   if (certificate.status === "revoked") {
     throw new ApiError(409, "Revoked certificates cannot be issued");
+  }
+  if (!["adminApproved", "mentorApproved"].includes(certificate.status)) {
+    throw new ApiError(409, "Approve this mentee for graduation before issuing the certificate");
   }
 
   const student = await User.findOne({
@@ -217,7 +288,7 @@ export const issueCertificate = asyncHandler(async (req, res) => {
 export const previewCertificate = asyncHandler(async (req, res) => {
   const certificate = await Certificate.findOne({
     _id: req.params.id,
-    status: "mentorApproved"
+    status: { $in: ["mentorApproved", "adminApproved"] }
   })
     .populate("student", "name status cohort")
     .populate("cohort", "title startDate endDate");

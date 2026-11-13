@@ -23,7 +23,9 @@ import {
 } from "@bybs/shared";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { useAuth } from "../auth/AuthContext.jsx";
 import { adminApi } from "../services/api.js";
+import { hasRole } from "../utils/permissions.js";
 
 const inputClassName = "h-11 w-full rounded-md border border-bybs-border bg-white px-3 text-base text-bybs-text outline-none focus:border-bybs-blue focus:ring-2 focus:ring-bybs-pale sm:text-sm";
 const initialFilters = { search: "", status: "", risk: "", readiness: "" };
@@ -101,7 +103,7 @@ function DetailSection({ title, description, children }) {
   );
 }
 
-function DetailDialog({ learnerId, detail, error, isLoading, onClose, onNavigate }) {
+function DetailDialog({ learnerId, detail, error, feedback, isLoading, isApprovingGraduation, canApproveGraduation, onApproveGraduation, onClose, onNavigate }) {
   const dialogRef = useDialogAccessibility({ isOpen: Boolean(learnerId), onClose });
   if (!learnerId) return null;
 
@@ -280,19 +282,45 @@ function DetailDialog({ learnerId, detail, error, isLoading, onClose, onNavigate
                 </div>
               </DetailSection>
 
-              <DetailSection title="Certificate status">
+              <DetailSection description="Admin approval is the first step. Preview and issue the certificate from the Certificates page." title="Graduation and certificate">
                 <div className="flex flex-col gap-3 rounded-md border border-bybs-border bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <p className="font-medium text-bybs-navy">{detail.certificate?.certificateNumber || "No certificate issued"}</p>
                     <p className="mt-1 text-sm text-bybs-muted">
-                      {detail.certificate ? `Last updated ${formatDate(detail.certificate.updatedAt)}` : "A mentor recommendation or issued certificate will appear here."}
+                      {detail.certificate?.status === "adminApproved"
+                        ? `Approved by ${detail.certificate.adminApprovedBy?.name || "admin"} on ${formatDate(detail.certificate.adminApprovedAt)}`
+                        : detail.certificate?.status === "mentorApproved"
+                          ? "A mentor has recommended this mentee; admin approval is still required."
+                          : detail.certificate?.status === "issued"
+                            ? `Certificate issued ${formatDate(detail.certificate.issuedAt)}`
+                            : detail.certificate?.status === "revoked"
+                              ? "This certificate was revoked. Contact a super admin for review."
+                              : "No graduation approval has been recorded yet."}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <StatusBadge label={detail.certificate?.status || "Not started"} status={detail.certificate?.status || "pending"} />
+                    <StatusBadge
+                      label={detail.certificate?.status === "adminApproved" ? "Approved for graduation" : detail.certificate?.status || "Not started"}
+                      status={detail.certificate?.status || "pending"}
+                    />
                     {detail.certificate ? <Button onClick={() => onNavigate(`/certificates?certificate=${detail.certificate._id}`)} size="sm" type="button" variant="secondary">Open certificate</Button> : null}
                   </div>
                 </div>
+                {canApproveGraduation && !["adminApproved", "issued", "revoked"].includes(detail.certificate?.status) ? (
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
+                    <Button
+                      disabled={isApprovingGraduation || !progress?.graduationReady}
+                      icon={CheckCircle2}
+                      onClick={onApproveGraduation}
+                      type="button"
+                    >
+                      {isApprovingGraduation ? "Approving..." : "Approve for graduation"}
+                    </Button>
+                    {!progress?.graduationReady ? <p className="text-sm text-bybs-muted">This mentee must meet the system graduation criteria first.</p> : null}
+                  </div>
+                ) : null}
+                {feedback ? <p className="mt-3 rounded-md bg-bybs-pale px-3 py-2 text-sm text-bybs-blue" role="status">{feedback}</p> : null}
+                {error ? <p className="mt-3 rounded-md bg-bybs-blush px-3 py-2 text-sm text-bybs-rose" role="alert">{error}</p> : null}
               </DetailSection>
             </div>
           ) : null}
@@ -303,6 +331,7 @@ function DetailDialog({ learnerId, detail, error, isLoading, onClose, onNavigate
 }
 
 export function LearnerOverviewPage() {
+  const { user } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedCohortId = searchParams.get("cohort") || "";
@@ -320,6 +349,9 @@ export function LearnerOverviewPage() {
   const [detail, setDetail] = useState(null);
   const [detailError, setDetailError] = useState("");
   const [detailLoading, setDetailLoading] = useState(false);
+  const [graduationFeedback, setGraduationFeedback] = useState("");
+  const [isApprovingGraduation, setIsApprovingGraduation] = useState(false);
+  const canApproveGraduation = hasRole(user, ["admin", "superAdmin"]);
 
   useEffect(() => {
     let active = true;
@@ -379,6 +411,7 @@ export function LearnerOverviewPage() {
     setDetail(null);
     setDetailLoading(true);
     setDetailError("");
+    setGraduationFeedback("");
     adminApi.getLearnerOverview(requestedLearnerId)
       .then((response) => active && setDetail(response.data))
       .catch((requestError) => active && setDetailError(requestError.message))
@@ -386,6 +419,26 @@ export function LearnerOverviewPage() {
 
     return () => { active = false; };
   }, [requestedLearnerId]);
+
+  async function approveForGraduation() {
+    if (!requestedLearnerId) return;
+    setIsApprovingGraduation(true);
+    setDetailError("");
+    setGraduationFeedback("");
+
+    try {
+      const response = await adminApi.approveStudentForGraduation(requestedLearnerId);
+      const learnerResponse = await adminApi.getLearnerOverview(requestedLearnerId);
+      setDetail(learnerResponse.data);
+      setGraduationFeedback(response.alreadyIssued
+        ? "This mentee already has an issued certificate."
+        : "Approved for graduation. Preview and issue the certificate from the Certificates page.");
+    } catch (requestError) {
+      setDetailError(requestError.message);
+    } finally {
+      setIsApprovingGraduation(false);
+    }
+  }
 
   const selectedCohort = useMemo(
     () => cohorts.find((cohort) => idFor(cohort) === cohortId),
@@ -562,10 +615,14 @@ export function LearnerOverviewPage() {
       ) : null}
 
       <DetailDialog
+        canApproveGraduation={canApproveGraduation}
         detail={detail}
         error={detailError}
+        feedback={graduationFeedback}
+        isApprovingGraduation={isApprovingGraduation}
         isLoading={detailLoading}
         learnerId={requestedLearnerId}
+        onApproveGraduation={approveForGraduation}
         onClose={closeLearner}
         onNavigate={(href) => {
           closeLearner();

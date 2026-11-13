@@ -1,4 +1,4 @@
-import { Award, Download, ShieldCheck } from "lucide-react";
+import { Award, Download, Eye, ShieldCheck, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Button, Card, EmptyState, PageHeader, StatusBadge } from "@bybs/shared";
@@ -15,7 +15,14 @@ export function CertificatesPage() {
   const [certificates, setCertificates] = useState([]);
   const [loading, setLoading] = useState(true);
   const [downloadingId, setDownloadingId] = useState("");
+  const [viewingId, setViewingId] = useState("");
+  const [previewCertificateId, setPreviewCertificateId] = useState("");
+  const [pdfUrl, setPdfUrl] = useState("");
   const [error, setError] = useState("");
+
+  useEffect(() => () => {
+    if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+  }, [pdfUrl]);
 
   useEffect(() => {
     studentApi.listCertificates()
@@ -49,6 +56,25 @@ export function CertificatesPage() {
     }
   }
 
+  async function viewCertificate(certificate) {
+    setViewingId(certificate._id);
+    setError("");
+
+    try {
+      const blob = await studentApi.downloadCertificatePdf(certificate._id);
+      const nextUrl = URL.createObjectURL(blob);
+      setPdfUrl((currentUrl) => {
+        if (currentUrl) URL.revokeObjectURL(currentUrl);
+        return nextUrl;
+      });
+      setPreviewCertificateId(certificate._id);
+    } catch (viewError) {
+      setError(viewError.message || "Could not open the certificate PDF.");
+    } finally {
+      setViewingId("");
+    }
+  }
+
   return (
     <div className="min-w-0 max-w-full overflow-x-hidden space-y-6">
       <PageHeader
@@ -66,7 +92,7 @@ export function CertificatesPage() {
 
       {!loading && !certificates.length ? (
         <EmptyState
-          description="Your certificate will appear here after your mentor recommends graduation and admin issues it."
+          description="Your certificate will appear here after an admin approves your graduation and issues the certificate."
           title="No certificate yet"
         />
       ) : null}
@@ -102,6 +128,9 @@ export function CertificatesPage() {
             </div>
 
             <div className="mt-5 flex flex-wrap gap-2">
+              <Button disabled={viewingId === certificate._id} icon={Eye} onClick={() => viewCertificate(certificate)} type="button" variant="secondary">
+                {viewingId === certificate._id ? "Opening..." : "View certificate"}
+              </Button>
               <Button disabled={downloadingId === certificate._id} icon={Download} onClick={() => downloadCertificate(certificate)} type="button">
                 {downloadingId === certificate._id ? "Preparing PDF..." : "Download PDF"}
               </Button>
@@ -112,6 +141,28 @@ export function CertificatesPage() {
           </Card>
         ))}
       </div>
+
+      {pdfUrl ? (
+        <div aria-label="Certificate preview" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-6" role="dialog">
+          <div className="flex h-[min(92vh,900px)] w-full max-w-6xl flex-col overflow-hidden rounded-md bg-white shadow-xl">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-bybs-border px-4 py-3">
+              <h2 className="font-semibold text-bybs-navy">Certificate preview</h2>
+              <div className="flex items-center gap-2">
+                <Button disabled={downloadingId === previewCertificateId} icon={Download} onClick={() => {
+                  const certificate = certificates.find((item) => item._id === previewCertificateId);
+                  if (certificate) downloadCertificate(certificate);
+                }} size="sm" type="button" variant="secondary">Download</Button>
+                <Button aria-label="Close certificate preview" icon={X} onClick={() => {
+                  URL.revokeObjectURL(pdfUrl);
+                  setPdfUrl("");
+                  setPreviewCertificateId("");
+                }} size="sm" type="button" variant="ghost" />
+              </div>
+            </div>
+            <iframe className="min-h-0 w-full flex-1" src={pdfUrl} title="BYBS certificate PDF" />
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

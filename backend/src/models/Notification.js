@@ -33,7 +33,7 @@ const notificationSchema = new mongoose.Schema(
     emailSentAt: { type: Date },
     type: {
       type: String,
-      enum: ["announcement", "assignment", "booking", "support", "reminder", "question", "system"],
+      enum: ["announcement", "assignment", "booking", "support", "reminder", "question", "graduation", "system"],
       default: "system",
       index: true
     },

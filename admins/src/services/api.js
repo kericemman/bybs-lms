@@ -141,6 +141,7 @@ export const adminApi = {
   getLearnerOverview: (id) => api.get(`/admin/learner-overview/${id}`),
   updateReportReview: (id, payload) => api.patch(`/admin/reports/${id}/review`, payload),
   listCertificates: (filters = {}) => api.get(`/admin/certificates${toQueryString({ limit: 100, ...filters })}`),
+  approveStudentForGraduation: (id) => api.post(`/admin/certificates/students/${encodeURIComponent(id)}/approve`, {}),
   previewCertificate: (id) => api.get(`/admin/certificates/${encodeURIComponent(id)}/preview`, { responseType: "blob" }),
   issueCertificate: (id) => api.post(`/admin/certificates/${id}/issue`, {}),
   revokeCertificate: (id, payload) => api.post(`/admin/certificates/${id}/revoke`, payload),

@@ -9,7 +9,8 @@ import { hasRole } from "../utils/permissions.js";
 
 const statusOptions = [
   { value: "", label: "All statuses" },
-  { value: "mentorApproved", label: "Awaiting admin" },
+  { value: "adminApproved", label: "Approved for graduation" },
+  { value: "mentorApproved", label: "Mentor recommendation" },
   { value: "issued", label: "Issued" },
   { value: "revoked", label: "Revoked" }
 ];
@@ -20,6 +21,10 @@ function certificateProgress(certificate) {
 
 function isCertificateReady(certificate) {
   return Boolean(certificateProgress(certificate)?.graduationReady);
+}
+
+function canReviewCertificate(certificate) {
+  return ["adminApproved", "mentorApproved"].includes(certificate?.status);
 }
 
 function ProgressEvidence({ progress }) {
@@ -133,8 +138,8 @@ export function CertificatesPage() {
 
   const counts = useMemo(() => ({
     total: certificates.length,
-    pending: certificates.filter((certificate) => certificate.status === "mentorApproved").length,
-    ready: certificates.filter((certificate) => certificate.status === "mentorApproved" && isCertificateReady(certificate)).length,
+    pending: certificates.filter(canReviewCertificate).length,
+    ready: certificates.filter((certificate) => canReviewCertificate(certificate) && isCertificateReady(certificate)).length,
     issued: certificates.filter((certificate) => certificate.status === "issued").length,
     revoked: certificates.filter((certificate) => certificate.status === "revoked").length
   }), [certificates]);
@@ -218,7 +223,7 @@ export function CertificatesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        description="Review mentor graduation recommendations and issue verified BYBS completion certificates."
+        description="Review admin approvals and legacy mentor recommendations, preview certificates, and issue verified BYBS completion certificates."
         title="Certificates"
       />
 
@@ -261,7 +266,7 @@ export function CertificatesPage() {
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
         <StatCard icon={Award} label="Total" value={counts.total} />
-        <StatCard icon={ShieldCheck} label="Awaiting admin" value={counts.pending} />
+        <StatCard icon={ShieldCheck} label="Awaiting issue" value={counts.pending} />
         <StatCard icon={CheckCircle2} label="System ready" value={counts.ready} />
         <StatCard icon={CheckCircle2} label="Issued" value={counts.issued} />
         <StatCard icon={RotateCcw} label="Revoked" value={counts.revoked} />
@@ -276,7 +281,9 @@ export function CertificatesPage() {
                 {relatedTitle(selectedCertificate.student, "Mentee")}
               </h2>
               <p className="mt-1 text-sm text-bybs-body">
-                {relatedTitle(selectedCertificate.cohort, "Cohort")} · Recommended by {relatedTitle(selectedCertificate.mentorApprovedBy, "mentor")}
+                {relatedTitle(selectedCertificate.cohort, "Cohort")} · {selectedCertificate.status === "adminApproved"
+                  ? `Approved by ${relatedTitle(selectedCertificate.adminApprovedBy, "admin")}`
+                  : `Recommended by ${relatedTitle(selectedCertificate.mentorApprovedBy, "mentor")}`}
               </p>
             </div>
             <StatusBadge status={selectedCertificate.status} />
@@ -284,8 +291,8 @@ export function CertificatesPage() {
 
           <div className="mt-5 grid gap-4 md:grid-cols-3">
             <div className="rounded-md bg-bybs-pale p-4">
-              <p className="text-sm text-bybs-muted">Recommended</p>
-              <p className="mt-1 text-sm font-semibold text-bybs-navy">{formatDateTime(selectedCertificate.mentorApprovedAt)}</p>
+              <p className="text-sm text-bybs-muted">{selectedCertificate.status === "adminApproved" ? "Admin approved" : "Mentor recommended"}</p>
+              <p className="mt-1 text-sm font-semibold text-bybs-navy">{formatDateTime(selectedCertificate.adminApprovedAt || selectedCertificate.mentorApprovedAt)}</p>
             </div>
             <div className="rounded-md bg-bybs-pale p-4">
               <p className="text-sm text-bybs-muted">Issued</p>
@@ -307,7 +314,7 @@ export function CertificatesPage() {
           ) : null}
 
           <div className="mt-5 flex flex-wrap gap-2">
-            {selectedCertificate.status === "mentorApproved" ? (
+            {canReviewCertificate(selectedCertificate) ? (
               <Button
                 disabled={previewingId === selectedCertificate._id}
                 icon={Eye}
@@ -318,7 +325,7 @@ export function CertificatesPage() {
                 {previewingId === selectedCertificate._id ? "Preparing preview..." : "Preview certificate"}
               </Button>
             ) : null}
-            {canIssue && selectedCertificate.status === "mentorApproved" ? (
+            {canIssue && canReviewCertificate(selectedCertificate) ? (
               <Button
                 disabled={workingId === selectedCertificate._id || !isCertificateReady(selectedCertificate)}
                 icon={CheckCircle2}
@@ -379,8 +386,8 @@ export function CertificatesPage() {
         columns={[
           { key: "student", header: "Mentee", render: (row) => relatedTitle(row.student, "Mentee") },
           { key: "cohort", header: "Cohort", render: (row) => relatedTitle(row.cohort) },
-          { key: "mentorApprovedBy", header: "Mentor", render: (row) => relatedTitle(row.mentorApprovedBy, "Mentor") },
-          { key: "mentorApprovedAt", header: "Recommended", render: (row) => formatDateTime(row.mentorApprovedAt) },
+          { key: "approver", header: "Approval", render: (row) => row.status === "adminApproved" ? `Admin: ${relatedTitle(row.adminApprovedBy, "Admin")}` : `Mentor: ${relatedTitle(row.mentorApprovedBy, "Mentor")}` },
+          { key: "approvedAt", header: "Approved", render: (row) => formatDateTime(row.adminApprovedAt || row.mentorApprovedAt) },
           {
             key: "progress",
             header: "Progress",
@@ -406,7 +413,7 @@ export function CertificatesPage() {
                 <Button onClick={() => selectCertificate(row)} size="sm" type="button" variant="secondary">
                   View
                 </Button>
-                {row.status === "mentorApproved" ? (
+                {canReviewCertificate(row) ? (
                   <Button
                     disabled={previewingId === row._id}
                     icon={Eye}
@@ -418,7 +425,7 @@ export function CertificatesPage() {
                     {previewingId === row._id ? "Preparing..." : "Preview"}
                   </Button>
                 ) : null}
-                {canIssue && row.status === "mentorApproved" ? (
+                {canIssue && canReviewCertificate(row) ? (
                   <Button
                     disabled={workingId === row._id || !isCertificateReady(row)}
                     icon={CheckCircle2}
@@ -433,8 +440,8 @@ export function CertificatesPage() {
             )
           }
         ]}
-        emptyDescription="Mentor graduation recommendations will appear here after mentors approve mentees for graduation."
-        emptyTitle="No certificate requests yet"
+        emptyDescription="Mentees approved for graduation in Learner Overview and legacy mentor recommendations will appear here."
+        emptyTitle="No graduation approvals yet"
         rows={certificates}
       />
     </div>

@@ -23,6 +23,8 @@ import { adminApi } from "../services/api.js";
 
 const logoSrc = "/assets/Logo1.png";
 const apiAssetBaseUrl = (import.meta.env.VITE_API_URL || "http://localhost:5050/api").replace(/\/api\/?$/, "");
+const studentPortalUrl = (import.meta.env.VITE_STUDENT_LOGIN_URL || "http://localhost:5175/login").replace(/\/$/, "");
+const studentCertificatesUrl = `${studentPortalUrl.replace(/\/login$/i, "")}/app/certificates`;
 
 const initialForm = {
   title: "",
@@ -258,7 +260,39 @@ export function AnnouncementComposer({ title = "Compose email announcement", onC
   }, [isAdminManager]);
 
   function updateField(name, value) {
-    setForm((current) => ({ ...current, [name]: value }));
+    setForm((current) => {
+      if (name === "type" && value === "graduation") {
+        return {
+          ...current,
+          type: value,
+          targetType: "graduates",
+          channel: "both",
+          ctaLabel: current.ctaLabel || "View certificate",
+          ctaUrl: current.ctaUrl || studentCertificatesUrl
+        };
+      }
+
+      if (name === "targetType" && value === "graduates") {
+        return {
+          ...current,
+          type: "graduation",
+          targetType: value,
+          channel: "both",
+          ctaLabel: current.ctaLabel || "View certificate",
+          ctaUrl: current.ctaUrl || studentCertificatesUrl
+        };
+      }
+
+      if (name === "type" && current.targetType === "graduates") {
+        return { ...current, type: value, targetType: "role", role: "student" };
+      }
+
+      if (name === "targetType" && current.type === "graduation") {
+        return { ...current, type: "announcement", targetType: value };
+      }
+
+      return { ...current, [name]: value };
+    });
   }
 
   function resetForm() {
@@ -344,6 +378,8 @@ export function AnnouncementComposer({ title = "Compose email announcement", onC
     if (isAdminManager && form.targetType === "all") return "Admin managers must choose mentees, mentors, a cohort, or one recipient.";
     if (isAdminManager && form.targetType === "role" && !["student", "mentor"].includes(form.role)) return "Admin managers can only target mentees or mentors.";
     if (isAdminManager && form.type === "system") return "Admin managers cannot send system announcements.";
+    if ((form.type === "graduation") !== (form.targetType === "graduates")) return "Graduation announcements must target mentees with issued certificates.";
+    if (form.type === "graduation" && !["email", "both"].includes(form.channel)) return "Graduation announcements must include email delivery.";
     if (form.ctaLabel && !form.ctaUrl) return "Add a CTA link or remove the CTA label.";
     if (form.ctaUrl && !form.ctaLabel) return "Add a CTA label or remove the CTA link.";
     return "";
@@ -419,6 +455,7 @@ export function AnnouncementComposer({ title = "Compose email announcement", onC
               <option value="booking">Booking</option>
               <option value="support">Support</option>
               <option value="reminder">Reminder</option>
+              {!isAdminManager ? <option value="graduation">Graduation</option> : null}
               {!isAdminManager ? <option value="system">System</option> : null}
             </select>
           </FormField>
@@ -428,8 +465,8 @@ export function AnnouncementComposer({ title = "Compose email announcement", onC
           >
             <select className={inputClassName} onChange={(event) => updateField("channel", event.target.value)} value={form.channel}>
               <option value="both">Email template + portal notice</option>
-              <option value="email">Email template</option>
-              <option value="platform">Portal notice only</option>
+              <option disabled={form.type === "graduation"} value="email">Email template</option>
+              <option disabled={form.type === "graduation"} value="platform">Portal notice only</option>
             </select>
           </FormField>
           <FormField label="Target">
@@ -442,8 +479,14 @@ export function AnnouncementComposer({ title = "Compose email announcement", onC
               <option value="cohort">Cohort</option>
               <option value="role">Role</option>
               <option value="user">One user</option>
+              {!isAdminManager ? <option value="graduates">Graduates with issued certificates</option> : null}
             </select>
           </FormField>
+          {form.type === "graduation" ? (
+            <p className="rounded-md bg-bybs-pale px-3 py-2 text-sm leading-5 text-bybs-blue lg:col-span-3">
+              This sends an email and portal notice only to mentees whose certificates have been issued. They can view or download the certificate from My certificates.
+            </p>
+          ) : null}
           {form.targetType === "cohort" ? (
             <FormField label="Cohort">
               <select className={inputClassName} onChange={(event) => updateField("cohort", event.target.value)} value={form.cohort}>
@@ -600,7 +643,7 @@ export function AnnouncementComposer({ title = "Compose email announcement", onC
               </div>
             </div>
             <div className="px-3 py-3">
-              <p className="text-xs font-semibold uppercase text-bybs-rose">{form.type}</p>
+              <p className="text-xs font-semibold uppercase text-bybs-rose">{form.type === "graduation" ? "Graduation" : form.type}</p>
               <h3 className="mt-2 text-xl font-semibold text-bybs-navy">
                 {form.title || "Your announcement subject"}
               </h3>

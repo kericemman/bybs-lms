@@ -181,7 +181,8 @@ export const getLearnerOverview = asyncHandler(async (req, res) => {
           .limit(5)
       : Promise.resolve([]),
     Certificate.findOne({ student: student._id, cohort: student.cohort._id })
-      .select("status certificateNumber verificationCode mentorApprovedAt issuedAt revokedAt updatedAt")
+      .select("status certificateNumber verificationCode mentorApprovedAt adminApprovedAt adminApprovedBy issuedAt revokedAt updatedAt")
+      .populate("adminApprovedBy", "name role")
       .sort({ updatedAt: -1 })
   ]);
 

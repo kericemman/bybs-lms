@@ -107,7 +107,7 @@ async function archiveProgramReset() {
   const programNotificationFilter = {
     $or: [
       { recipient: { $in: programUserIds } },
-      { type: { $in: ["assignment", "booking", "support", "reminder", "question"] } }
+      { type: { $in: ["assignment", "booking", "support", "reminder", "question", "graduation"] } }
     ]
   };
 

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { Assignment } from "../models/Assignment.js";
 import { Booking } from "../models/Booking.js";
+import { Certificate } from "../models/Certificate.js";
 import { Cohort } from "../models/Cohort.js";
 import { Discussion } from "../models/Discussion.js";
 import { Module } from "../models/Module.js";
@@ -59,6 +60,7 @@ function applySharedFilters(req, filter) {
 
 async function resolveAnnouncementTargetLabel({ targetType, cohort, role, recipient }) {
   if (targetType === "all") return "All active users";
+  if (targetType === "graduates") return "Mentees with issued certificates";
   if (targetType === "role") return `${role} role`;
 
   if (targetType === "cohort" && cohort) {
@@ -1140,10 +1142,20 @@ export const createAnnouncement = asyncHandler(async (req, res) => {
     if (targetType === "all") {
       throw new ApiError(403, "Admin managers must target a cohort, students, mentors, or one learner/mentor");
     }
+    if (targetType === "graduates" || type === "graduation") {
+      throw new ApiError(403, "Only admins can send graduation announcements to certificate recipients");
+    }
 
     if (targetType === "role" && !ADMIN_MANAGER_ANNOUNCEMENT_ROLES.includes(role)) {
       throw new ApiError(403, "Admin managers can only target student and mentor roles");
     }
+  }
+
+  if ((targetType === "graduates") !== (type === "graduation")) {
+    throw new ApiError(400, "Graduation announcements must target mentees with issued certificates");
+  }
+  if (targetType === "graduates" && !["email", "both"].includes(channel)) {
+    throw new ApiError(400, "Graduation announcements must include email delivery");
   }
 
   if (targetType === "cohort") {
@@ -1168,14 +1180,26 @@ export const createAnnouncement = asyncHandler(async (req, res) => {
     filter._id = recipient;
   }
 
-  const recipients = await User.find(filter).select("_id email name role");
+  let recipients;
+  if (targetType === "graduates") {
+    const issuedStudentIds = await Certificate.find({ status: "issued" }).distinct("student");
+    recipients = await User.find({
+      _id: { $in: issuedStudentIds },
+      role: "student",
+      status: { $in: ["active", "completed"] }
+    }).select("_id email name role");
+  } else {
+    recipients = await User.find(filter).select("_id email name role");
+  }
 
   if (!recipients.length) {
     throw new ApiError(404, "No recipients matched this announcement target");
   }
 
   const announcementId = crypto.randomUUID();
-  const targetLabel = await resolveAnnouncementTargetLabel({ targetType, cohort, role, recipient });
+  const targetLabel = targetType === "graduates"
+    ? `${recipients.length} mentee(s) with issued certificates`
+    : await resolveAnnouncementTargetLabel({ targetType, cohort, role, recipient });
   const targetRole = targetType === "role" ? role : targetType === "user" ? recipients[0]?.role : undefined;
 
   const notifications = await Notification.insertMany(
