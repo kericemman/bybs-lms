@@ -50,7 +50,7 @@ function ProgressEvidence({ progress }) {
         <div>
           <p className="text-sm font-semibold text-bybs-navy">System progress check</p>
           <p className="mt-1 text-sm text-bybs-body">
-            Certificates can only be issued when the computed progress is graduation-ready.
+            Readiness is a system-generated guide for administrators. Admins and super admins may issue at their discretion.
           </p>
         </div>
         <StatusBadge
@@ -327,16 +327,12 @@ export function CertificatesPage() {
             ) : null}
             {canIssue && canReviewCertificate(selectedCertificate) ? (
               <Button
-                disabled={workingId === selectedCertificate._id || !isCertificateReady(selectedCertificate)}
+                disabled={workingId === selectedCertificate._id}
                 icon={CheckCircle2}
                 onClick={() => issueCertificate(selectedCertificate)}
                 type="button"
               >
-                {workingId === selectedCertificate._id
-                  ? "Issuing..."
-                  : isCertificateReady(selectedCertificate)
-                    ? "Issue certificate"
-                    : "Not ready yet"}
+                {workingId === selectedCertificate._id ? "Issuing..." : "Issue certificate"}
               </Button>
             ) : null}
             {canIssue && selectedCertificate.status === "issued" ? (
@@ -427,13 +423,13 @@ export function CertificatesPage() {
                 ) : null}
                 {canIssue && canReviewCertificate(row) ? (
                   <Button
-                    disabled={workingId === row._id || !isCertificateReady(row)}
+                    disabled={workingId === row._id}
                     icon={CheckCircle2}
                     onClick={() => issueCertificate(row)}
                     size="sm"
                     type="button"
                   >
-                    {isCertificateReady(row) ? "Issue" : "Not ready"}
+                    Issue
                   </Button>
                 ) : null}
               </div>

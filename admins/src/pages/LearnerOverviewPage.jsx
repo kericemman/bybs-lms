@@ -309,14 +309,14 @@ function DetailDialog({ learnerId, detail, error, feedback, isLoading, isApprovi
                 {canApproveGraduation && !["adminApproved", "issued", "revoked"].includes(detail.certificate?.status) ? (
                   <div className="mt-3 flex flex-wrap items-center gap-3">
                     <Button
-                      disabled={isApprovingGraduation || !progress?.graduationReady}
+                      disabled={isApprovingGraduation}
                       icon={CheckCircle2}
                       onClick={onApproveGraduation}
                       type="button"
                     >
                       {isApprovingGraduation ? "Approving..." : "Approve for graduation"}
                     </Button>
-                    {!progress?.graduationReady ? <p className="text-sm text-bybs-muted">This mentee must meet the system graduation criteria first.</p> : null}
+                    {!progress?.graduationReady ? <p className="text-sm text-bybs-muted">System readiness criteria are not met. Admin approval can proceed; review the progress evidence before issuing.</p> : null}
                   </div>
                 ) : null}
                 {feedback ? <p className="mt-3 rounded-md bg-bybs-pale px-3 py-2 text-sm text-bybs-blue" role="status">{feedback}</p> : null}

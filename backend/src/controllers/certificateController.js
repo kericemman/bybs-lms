@@ -151,9 +151,6 @@ export const approveStudentForGraduation = asyncHandler(async (req, res) => {
   if (!student.cohort?._id) throw new ApiError(409, "Assign this mentee to a cohort before approving graduation");
 
   const currentProgress = await calculateStudentProgress(student);
-  if (!currentProgress.graduationReady) {
-    throw new ApiError(409, `This mentee is not graduation-ready. Current progress is ${currentProgress.progress}%.`);
-  }
 
   let certificate = await Certificate.findOne({ student: student._id });
   if (certificate?.status === "issued") {
@@ -229,13 +226,6 @@ export const issueCertificate = asyncHandler(async (req, res) => {
   }
 
   const currentProgress = await calculateStudentProgress(student);
-
-  if (!currentProgress.graduationReady) {
-    throw new ApiError(
-      409,
-      `Certificate cannot be issued yet. System progress is ${currentProgress.progress}% and the mentee is not graduation-ready.`
-    );
-  }
 
   if (!certificate.certificateNumber || !certificate.verificationCode) {
     Object.assign(certificate, await uniqueCertificateIdentity());
