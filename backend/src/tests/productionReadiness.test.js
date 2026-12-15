@@ -8,6 +8,7 @@ process.env.MONGODB_URI = "memory";
 process.env.SEED_SUPER_ADMIN_ON_START = "false";
 process.env.REQUIRE_COMPRESSED_UPLOADS = "true";
 process.env.RESEND_API_KEY = "";
+process.env.SMTP_HOST = "";
 process.env.JWT_SECRET = "test-secret-with-more-than-32-characters";
 process.env.BETA_FEATURES_ENABLED = "false";
 process.env.LOG_LEVEL = "silent";
@@ -18,9 +19,13 @@ const mongoose = (await import("mongoose")).default;
 const { app } = await import("../app.js");
 const { connectDatabase, stopDatabase } = await import("../config/database.js");
 const { Assignment } = await import("../models/Assignment.js");
+const { ApplicationCycle } = await import("../models/ApplicationCycle.js");
+const { ApplicationReview } = await import("../models/ApplicationReview.js");
+const { ApplicationCommunication } = await import("../models/ApplicationCommunication.js");
 const { BetaApplication } = await import("../models/BetaApplication.js");
 const { Certificate } = await import("../models/Certificate.js");
 const { Cohort } = await import("../models/Cohort.js");
+const { FellowshipApplication } = await import("../models/FellowshipApplication.js");
 const { Module } = await import("../models/Module.js");
 const { MentorQuestion } = await import("../models/MentorQuestion.js");
 const { Notification } = await import("../models/Notification.js");
@@ -33,6 +38,7 @@ const { runAssignmentDeadlineReminderJob } = await import("../services/assignmen
 const { notifyUserOnce } = await import("../services/portalNotificationService.js");
 const { calculateStudentProgress } = await import("../services/progressService.js");
 const { certificatePublicData } = await import("../services/certificateService.js");
+const { effectiveApplicationStatus } = await import("../services/applicationCycleService.js");
 const {
   effectiveAssignmentDeadline,
   isPastAssignmentDeadline,
@@ -93,6 +99,9 @@ async function waitForSystemLog(route, expectedCount = 1, attempts = 20) {
 before(async () => {
   try {
     await connectDatabase();
+    await FellowshipApplication.createIndexes();
+    await ApplicationReview.createIndexes();
+    await ApplicationCommunication.createIndexes();
     databaseReady = true;
   } catch (error) {
     databaseError = error;
@@ -102,6 +111,9 @@ before(async () => {
 beforeEach(async () => {
   if (!databaseReady) return;
   await mongoose.connection.db.dropDatabase();
+  await FellowshipApplication.createIndexes();
+  await ApplicationReview.createIndexes();
+  await ApplicationCommunication.createIndexes();
 });
 
 after(async () => {
@@ -145,6 +157,599 @@ describe("production readiness controls", () => {
     const revokedData = certificatePublicData({ ...privateCertificate, status: "revoked" });
     assert.equal(revokedData.valid, false);
     assert.equal(revokedData.status, "revoked");
+  });
+
+  test("application cycle state is derived from publication, manual controls, and UTC window", () => {
+    const now = new Date("2027-01-10T12:00:00.000Z");
+    const cycle = {
+      publicationStatus: "published",
+      applicationStatus: "automatic",
+      applicationsOpenAt: new Date("2027-01-11T00:00:00.000Z"),
+      applicationsCloseAt: new Date("2027-01-20T00:00:00.000Z")
+    };
+
+    assert.equal(effectiveApplicationStatus({ ...cycle, publicationStatus: "draft" }, now), "draft");
+    assert.equal(effectiveApplicationStatus({ ...cycle, publicationStatus: "archived" }, now), "archived");
+    assert.equal(effectiveApplicationStatus(cycle, now), "upcoming");
+    assert.equal(effectiveApplicationStatus({ ...cycle, applicationsOpenAt: new Date("2027-01-10T11:00:00.000Z") }, now), "open");
+    assert.equal(effectiveApplicationStatus({
+      ...cycle,
+      applicationsOpenAt: new Date("2027-01-01T00:00:00.000Z"),
+      applicationsCloseAt: now
+    }, now), "closed");
+    assert.equal(effectiveApplicationStatus({ ...cycle, applicationStatus: "closed" }, now), "closed");
+  });
+
+  test("application cycles are admin-managed and public responses omit internal fields", async (t) => {
+    if (!requireDatabase(t)) return;
+
+    const admin = await createUser({ name: "Cycle Admin", email: "cycle-admin@example.com", role: "admin" });
+    const manager = await createUser({ name: "Cycle Manager", email: "cycle-manager@example.com", role: "adminManager" });
+    const student = await createUser({ name: "Cycle Learner", email: "cycle-student@example.com", role: "student" });
+    const cohort = await Cohort.create({ title: "Public Fellowship Cohort", status: "active" });
+    const [{ token: adminToken }, { token: managerToken }, { token: studentToken }] = await Promise.all([
+      login(admin.email, "TempPass123!"),
+      login(manager.email, "TempPass123!"),
+      login(student.email, "TempPass123!")
+    ]);
+    const payload = {
+      name: "Professional Growth Fellowship",
+      cohort: String(cohort._id),
+      slug: "professional-growth-fellowship",
+      description: "A public description for the fellowship.",
+      applicationsOpenAt: "2027-01-11T00:00:00.000Z",
+      applicationsCloseAt: "2027-01-20T00:00:00.000Z",
+      fellowshipStartAt: "2027-02-01T00:00:00.000Z",
+      fellowshipEndAt: "2027-05-01T00:00:00.000Z",
+      sessionSchedule: [{ day: "saturday", startsAt: "14:00", endsAt: "16:00" }],
+      timezone: "Africa/Harare",
+      eligibilityInfo: "Applicants should be committed to the program.",
+      maximumAdmissions: 40
+    };
+
+    await request(app).get("/api/application-cycles").set("Authorization", `Bearer ${studentToken}`).expect(403);
+    await request(app).post("/api/application-cycles").set("Authorization", `Bearer ${managerToken}`).send(payload).expect(201);
+
+    const draftResponse = await request(app)
+      .get("/api/application-cycles")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(200);
+    const cycle = draftResponse.body.data[0];
+    assert.equal(cycle.effectiveStatus, "draft");
+    assert.equal(cycle.cohort.title, cohort.title);
+
+    await request(app)
+      .delete(`/api/cohorts/${cohort._id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(409);
+
+    await request(app)
+      .get("/api/public/application-cycles")
+      .expect(200)
+      .then((response) => assert.equal(response.body.data.length, 0));
+
+    await request(app)
+      .patch(`/api/application-cycles/${cycle._id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ publicationStatus: "published" })
+      .expect(200);
+
+    const upcomingResponse = await request(app).get("/api/public/application-cycles").expect(200);
+    assert.equal(upcomingResponse.body.data.length, 1);
+    assert.equal(upcomingResponse.body.data[0].status, "upcoming");
+    assert.equal(upcomingResponse.body.data[0].cohortName, cohort.title);
+    assert.equal(upcomingResponse.body.data[0].cohort, undefined);
+    assert.equal(upcomingResponse.body.data[0].maximumAdmissions, undefined);
+    assert.equal(upcomingResponse.body.data[0].createdBy, undefined);
+    const publicDetail = await request(app).get("/api/public/application-cycles/professional-growth-fellowship").expect(200);
+    assert.equal(publicDetail.body.data.status, "upcoming");
+
+    await request(app)
+      .patch(`/api/application-cycles/${cycle._id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ publicationStatus: "draft" })
+      .expect(200);
+    assert.equal((await request(app).get("/api/public/application-cycles").expect(200)).body.data.length, 0);
+    await request(app)
+      .patch(`/api/application-cycles/${cycle._id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ publicationStatus: "published" })
+      .expect(200);
+
+    await request(app)
+      .patch(`/api/application-cycles/${cycle._id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ applicationsOpenAt: "2027-01-25T00:00:00.000Z" })
+      .expect(400);
+
+    const openedAt = new Date(Date.now() - 60_000).toISOString();
+    const closesAt = new Date(Date.now() + 60_000).toISOString();
+    const openResponse = await request(app)
+      .patch(`/api/application-cycles/${cycle._id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ applicationsOpenAt: openedAt, applicationsCloseAt: closesAt })
+      .expect(200);
+    assert.equal(openResponse.body.data.effectiveStatus, "open");
+
+    const autoClosedResponse = await request(app)
+      .patch(`/api/application-cycles/${cycle._id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ applicationsCloseAt: new Date(Date.now() - 1_000).toISOString() })
+      .expect(200);
+    assert.equal(autoClosedResponse.body.data.effectiveStatus, "closed");
+
+    await request(app)
+      .patch(`/api/application-cycles/${cycle._id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ applicationsCloseAt: new Date(Date.now() + 60_000).toISOString() })
+      .expect(200)
+      .then((response) => assert.equal(response.body.data.effectiveStatus, "open"));
+
+    await request(app)
+      .post(`/api/application-cycles/${cycle._id}/close`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({})
+      .expect(200)
+      .then((response) => assert.equal(response.body.data.effectiveStatus, "closed"));
+
+    await request(app)
+      .post(`/api/application-cycles/${cycle._id}/reopen`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({})
+      .expect(200)
+      .then((response) => assert.equal(response.body.data.effectiveStatus, "open"));
+
+    await request(app)
+      .post(`/api/application-cycles/${cycle._id}/archive`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({})
+      .expect(200)
+      .then((response) => assert.equal(response.body.data.effectiveStatus, "archived"));
+
+    const publicAfterArchive = await request(app).get("/api/public/application-cycles").expect(200);
+    assert.equal(publicAfterArchive.body.data.length, 0);
+    await request(app).get("/api/public/application-cycles/professional-growth-fellowship").expect(404);
+    assert.equal((await Cohort.findById(cohort._id)).title, cohort.title);
+    assert.equal(await ApplicationCycle.countDocuments(), 1);
+
+    const log = await waitForSystemLog("/api/application-cycles");
+    assert.ok(log.metadata.body.changedFields.includes("eligibilityInfo"));
+    assert.ok(log.metadata.body.changedFields.includes("publicationStatus"));
+    assert.equal(JSON.stringify(log.metadata).includes("Applicants should be committed"), false);
+  });
+
+  test("public fellowship applications verify email, save privately, submit once, and never create LMS accounts", async (t) => {
+    if (!requireDatabase(t)) return;
+
+    const admin = await createUser({ name: "Application Cycle Owner", email: "application-cycle-owner@example.com" });
+    const cohort = await Cohort.create({ title: "Public Fellowship Intake", status: "active" });
+    const cycle = await ApplicationCycle.create({
+      name: "Public Fellowship Intake",
+      cohort: cohort._id,
+      slug: "public-fellowship-intake",
+      applicationsOpenAt: new Date(Date.now() - 60_000),
+      applicationsCloseAt: new Date(Date.now() + 60 * 60_000),
+      timezone: "Africa/Juba",
+      publicationStatus: "published",
+      applicationStatus: "automatic",
+      createdBy: admin._id,
+      updatedBy: admin._id
+    });
+    const personalDetails = {
+      firstName: "Amina", lastName: "Learner", email: "Amina.Applicant@example.com", phone: "+211912345678",
+      country: "South Sudan", city: "Juba", professionalProfile: "", ageRange: "25-34", occupation: "Program Officer",
+      currentStageOfLife: "I am building confidence and direction in my professional life."
+    };
+    const story = {
+      whyJoin: "I want to join this fellowship to build clarity and stronger professional confidence.",
+      growthGoals: "I want to improve my leadership, personal branding, and ability to plan for my future.",
+      currentChallenge: "I am navigating a career transition and need a clearer direction.",
+      communityContribution: "I can share my experience and encourage others as we learn together."
+    };
+    const preferences = {
+      availabilityConfirmed: true,
+      growthFocusAreas: ["identity-self-awareness", "career-workplace-readiness"],
+      howHeardAboutBybs: "Friend or referral",
+      computerAccess: "shared",
+      internetReadiness: "limited"
+    };
+
+    const start = await request(app)
+      .post(`/api/public/applications/${cycle.slug}/start`)
+      .send({ personalDetails })
+      .expect(201);
+    assert.equal(start.headers["cache-control"], "no-store, private, max-age=0");
+    assert.equal(start.body.data.emailStatus, "notConfigured");
+    assert.ok(start.body.data.accessToken);
+    const accessToken = start.body.data.accessToken;
+    const application = await FellowshipApplication.findOne({ applicationCycle: cycle._id }).select("+accessTokenHash +resumeTokenHash");
+    const applicationIndexes = await FellowshipApplication.collection.indexes();
+    assert.ok(applicationIndexes.some((index) => index.unique && index.key.applicationCycle === 1 && index.key.emailNormalized === 1 && index.partialFilterExpression?.status === "submitted"));
+    assert.equal(application.emailNormalized, "amina.applicant@example.com");
+    assert.notEqual(application.accessTokenHash, accessToken);
+
+    await request(app).get("/api/public/applications/draft").expect(401);
+    await request(app)
+      .get("/api/public/applications/draft")
+      .set("Authorization", `Bearer ${accessToken}`)
+      .expect(200)
+      .then((response) => {
+        assert.equal(response.body.data.emailVerified, false);
+        assert.equal(response.body.data.personalDetails.email, "amina.applicant@example.com");
+        assert.equal(JSON.stringify(response.body).includes("accessTokenHash"), false);
+      });
+
+    await request(app)
+      .patch("/api/public/applications/draft")
+      .set("Authorization", `Bearer ${accessToken}`)
+      .send({
+        currentStep: 2,
+        story,
+        preferences: {
+          availabilityConfirmed: false,
+          growthFocusAreas: [],
+          howHeardAboutBybs: "BYBS website",
+          computerAccess: "personal",
+          internetReadiness: "reliable"
+        }
+      })
+      .expect(200);
+    await request(app)
+      .patch("/api/public/applications/draft")
+      .set("Authorization", `Bearer ${accessToken}`)
+      .send({ currentStep: 4, story, preferences })
+      .expect(200);
+    await request(app)
+      .post("/api/public/applications/verify-email")
+      .send({ token: "invalid-resume-token-value-long-enough" })
+      .expect(400);
+
+    const rawResumeToken = crypto.randomBytes(32).toString("base64url");
+    application.resumeTokenHash = hashResetToken(rawResumeToken);
+    application.resumeTokenExpiresAt = new Date(Date.now() + 60_000);
+    await application.save();
+    const verification = await request(app)
+      .post("/api/public/applications/verify-email")
+      .send({ token: rawResumeToken })
+      .expect(200);
+    const verifiedToken = verification.body.data.accessToken;
+    assert.equal(verification.body.data.slug, cycle.slug);
+    await request(app)
+      .post("/api/public/applications/verify-email")
+      .send({ token: rawResumeToken })
+      .expect(400);
+
+    const submitted = await request(app)
+      .post("/api/public/applications/submit")
+      .set("Authorization", `Bearer ${verifiedToken}`)
+      .send({ consent: { accuracyConfirmed: true, dataProcessingConsent: true, contactConsent: true } })
+      .expect(201);
+    assert.match(submitted.body.data.applicationReference, /^BYBS-APP-\d{4}-[A-F0-9]+$/);
+    assert.equal(submitted.body.data.confirmationEmailStatus, "notConfigured");
+    assert.equal(await User.countDocuments({ email: "amina.applicant@example.com" }), 0);
+    assert.equal((await FellowshipApplication.findById(application._id)).status, "submitted");
+
+    const idempotent = await request(app)
+      .post("/api/public/applications/submit")
+      .set("Authorization", `Bearer ${verifiedToken}`)
+      .send({ consent: { accuracyConfirmed: true, dataProcessingConsent: true, contactConsent: true } })
+      .expect(200);
+    assert.equal(idempotent.body.idempotent, true);
+    assert.equal(idempotent.body.data.applicationReference, submitted.body.data.applicationReference);
+
+    const duplicate = await request(app)
+      .post(`/api/public/applications/${cycle.slug}/start`)
+      .send({ personalDetails: { ...personalDetails, email: "amina.applicant@example.com" } })
+      .expect(201);
+    const duplicateDraft = await FellowshipApplication.findOne({ applicationCycle: cycle._id, status: "draft" }).select("+resumeTokenHash +resumeTokenExpiresAt");
+    const duplicateResumeToken = crypto.randomBytes(32).toString("base64url");
+    duplicateDraft.resumeTokenHash = hashResetToken(duplicateResumeToken);
+    duplicateDraft.resumeTokenExpiresAt = new Date(Date.now() + 60_000);
+    await duplicateDraft.save();
+    const duplicateVerified = await request(app)
+      .post("/api/public/applications/verify-email")
+      .send({ token: duplicateResumeToken })
+      .expect(200);
+    await request(app)
+      .patch("/api/public/applications/draft")
+      .set("Authorization", `Bearer ${duplicateVerified.body.data.accessToken}`)
+      .send({ currentStep: 4, story, preferences })
+      .expect(200);
+    await request(app)
+      .post("/api/public/applications/submit")
+      .set("Authorization", `Bearer ${duplicateVerified.body.data.accessToken}`)
+      .send({ consent: { accuracyConfirmed: true, dataProcessingConsent: true, contactConsent: true } })
+      .expect(409);
+
+    await ApplicationCycle.updateOne({ _id: cycle._id }, { $set: { applicationStatus: "closed" } });
+    await request(app)
+      .patch("/api/public/applications/draft")
+      .set("Authorization", `Bearer ${duplicateVerified.body.data.accessToken}`)
+      .send({ currentStep: 4, story })
+      .expect(409);
+  });
+
+  test("application administration is role-protected, paginated, private, auditable, and exports safe submitted CSV", async (t) => {
+    if (!requireDatabase(t)) return;
+
+    const admin = await createUser({ name: "Application Admin", email: "application-admin@example.com", role: "admin" });
+    const manager = await createUser({ name: "Application Manager", email: "application-manager@example.com", role: "adminManager" });
+    const mentor = await createUser({ name: "Application Mentor", email: "application-mentor@example.com", role: "mentor" });
+    const mentee = await createUser({ name: "Application Mentee", email: "application-mentee@example.com", role: "student" });
+    const cohort = await Cohort.create({ title: "Applications Admin Cohort", status: "active" });
+    const secondCohort = await Cohort.create({ title: "Other Fellowship Cohort", status: "active" });
+    const now = new Date();
+    const cycle = await ApplicationCycle.create({
+      name: "Admin Fellowship Cycle", cohort: cohort._id, slug: "admin-fellowship-cycle",
+      applicationsOpenAt: new Date(now.getTime() - 86_400_000), applicationsCloseAt: new Date(now.getTime() + 86_400_000),
+      timezone: "Africa/Juba", publicationStatus: "published", applicationStatus: "automatic", createdBy: admin._id, updatedBy: admin._id
+    });
+    const otherCycle = await ApplicationCycle.create({
+      name: "Other Fellowship Cycle", cohort: secondCohort._id, slug: "other-fellowship-cycle",
+      applicationsOpenAt: new Date(now.getTime() - 86_400_000), applicationsCloseAt: new Date(now.getTime() + 86_400_000),
+      timezone: "Africa/Juba", publicationStatus: "published", applicationStatus: "automatic", createdBy: admin._id, updatedBy: admin._id
+    });
+    const submittedAt = new Date();
+    const createApplication = (overrides = {}) => FellowshipApplication.create({
+      applicationCycle: cycle._id,
+      cohort: cohort._id,
+      applicationReference: `BYBS-2027-${crypto.randomBytes(5).toString("hex")}`,
+      emailNormalized: "learner@example.com",
+      personalDetails: {
+        firstName: "Amina", lastName: "Learner", email: "learner@example.com", phone: "+211912345678",
+        country: "South Sudan", city: "Juba", ageRange: "25-34", occupation: "Program Officer",
+        currentStageOfLife: "Building confidence and direction in my professional life."
+      },
+      story: {
+        whyJoin: "I want to join this fellowship to build professional confidence and direction.",
+        growthGoals: "I want to grow my leadership and personal brand while planning a meaningful career.",
+        currentChallenge: "I am navigating a career transition and need a clearer direction.",
+        communityContribution: "I can share my experience and encourage others in our learning community."
+      },
+      preferences: { availabilityConfirmed: true, growthFocusAreas: ["identity-self-awareness"], howHeardAboutBybs: "Friend or referral", computerAccess: "shared", internetReadiness: "reliable" },
+      consent: { accuracyConfirmed: true, dataProcessingConsent: true, contactConsent: true, version: "test-v1", acceptedAt: submittedAt, privacyPolicyUrl: "https://buildyourbestself.org/privacy/" },
+      status: "submitted", emailVerifiedAt: submittedAt, submittedAt,
+      ...overrides
+    });
+    const injectedApplicant = await createApplication({
+      applicationReference: "BYBS-2027-EXPORT01",
+      emailNormalized: "formula@example.com",
+      personalDetails: {
+        firstName: "=HYPERLINK(\"https://example.invalid\")", lastName: "Formula", email: "formula@example.com", phone: "+211912345679",
+        country: "South Sudan", city: "Juba", ageRange: "25-34", occupation: "Program Officer",
+        currentStageOfLife: "Building confidence and direction in my professional life."
+      }
+    });
+    const second = await createApplication({
+      applicationReference: "BYBS-2027-EXPORT02",
+      emailNormalized: "zara@example.com",
+      personalDetails: {
+        firstName: "Zara", lastName: "Second", email: "zara@example.com", phone: "+211912345680",
+        country: "Uganda", city: "Kampala", ageRange: "18-24", occupation: "Designer",
+        currentStageOfLife: "Exploring new opportunities and building stronger skills for work."
+      },
+      preferences: { availabilityConfirmed: false, growthFocusAreas: ["career-workplace-readiness"], howHeardAboutBybs: "Social media", computerAccess: "personal", internetReadiness: "limited" }
+    });
+    const draft = await createApplication({
+      applicationReference: "BYBS-2027-DRAFT01", emailNormalized: "draft@example.com", status: "draft",
+      submittedAt: undefined, personalDetails: {
+        firstName: "Draft", lastName: "Applicant", email: "draft@example.com", phone: "+211912345681",
+        country: "Kenya", city: "Nairobi", ageRange: "35-44", occupation: "Teacher",
+        currentStageOfLife: "Preparing for a new chapter and identifying next steps."
+      },
+      story: { whyJoin: "This should remain unsubmitted and out of public-facing views." },
+      preferences: { growthFocusAreas: [] }
+    });
+    await createApplication({
+      applicationCycle: otherCycle._id, cohort: secondCohort._id,
+      applicationReference: "BYBS-2027-OTHER01", emailNormalized: "other@example.com",
+      personalDetails: {
+        firstName: "Other", lastName: "Cycle", email: "other@example.com", phone: "+211912345682",
+        country: "South Sudan", city: "Juba", ageRange: "45+", occupation: "Founder",
+        currentStageOfLife: "Working on personal growth and community contribution."
+      }
+    });
+
+    const [{ token: adminToken }, { token: managerToken }, { token: mentorToken }, { token: menteeToken }] = await Promise.all([
+      login(admin.email, "TempPass123!"), login(manager.email, "TempPass123!"),
+      login(mentor.email, "TempPass123!"), login(mentee.email, "TempPass123!")
+    ]);
+    for (const token of [mentorToken, menteeToken]) {
+      await request(app).get("/api/admin/applications/overview").set("Authorization", `Bearer ${token}`).expect(403);
+      await request(app).get("/api/admin/applications").set("Authorization", `Bearer ${token}`).expect(403);
+      await request(app).get(`/api/admin/applications/${injectedApplicant._id}`).set("Authorization", `Bearer ${token}`).expect(403);
+      await request(app).get("/api/admin/applications/export").set("Authorization", `Bearer ${token}`).expect(403);
+    }
+    await request(app).get("/api/admin/applications").expect(401);
+
+    const cycleOverview = await request(app)
+      .get(`/api/admin/applications/overview?cycle=${cycle._id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(200);
+    assert.equal(cycleOverview.body.data.totals.submitted, 2);
+    assert.equal(cycleOverview.body.data.totals.incomplete, 1);
+    assert.equal(cycleOverview.body.data.byCountry.find((row) => row.label === "South Sudan").count, 1);
+    assert.equal(cycleOverview.body.data.byAgeRange.find((row) => row.label === "18-24").count, 1);
+    assert.equal(cycleOverview.body.data.byReferralSource.find((row) => row.label === "Social media").count, 1);
+    assert.equal(cycleOverview.body.data.byDeviceAccess.find((row) => row.label === "shared").count, 1);
+    assert.equal(cycleOverview.body.data.byInternetReadiness.find((row) => row.label === "limited").count, 1);
+    assert.equal(cycleOverview.body.data.byGrowthFocus[0].count, 1);
+
+    const currentDate = submittedAt.toISOString().slice(0, 10);
+    const dateOverview = await request(app)
+      .get(`/api/admin/applications/overview?cycle=${cycle._id}&from=${currentDate}&to=${currentDate}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(200);
+    assert.equal(dateOverview.body.data.totals.submitted, 2);
+    assert.equal(dateOverview.body.data.totals.incomplete, 1);
+
+    const list = await request(app)
+      .get(`/api/admin/applications?cycle=${cycle._id}&status=submitted&search=formula%40example.com&page=1&limit=1&sortBy=name&sortOrder=asc`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(200);
+    assert.equal(list.body.meta.total, 1);
+    assert.equal(list.body.meta.pages, 1);
+    assert.equal(list.body.data[0].personalDetails.firstName, "=HYPERLINK(\"https://example.invalid\")");
+    assert.equal(list.body.data[0].story, undefined);
+    assert.equal(list.body.data[0].internalNotes, undefined);
+    const nameSearch = await request(app)
+      .get(`/api/admin/applications?cycle=${cycle._id}&search=Zara+Second`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(200);
+    assert.equal(nameSearch.body.meta.total, 1);
+    assert.equal(nameSearch.body.data[0].personalDetails.firstName, "Zara");
+    const sortedList = await request(app)
+      .get(`/api/admin/applications?cycle=${cycle._id}&status=submitted&sortBy=name&sortOrder=asc&limit=20`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(200);
+    assert.deepEqual(sortedList.body.data.map((application) => application.personalDetails.firstName), ["=HYPERLINK(\"https://example.invalid\")", "Zara"]);
+
+    const draftList = await request(app)
+      .get("/api/admin/applications?status=draft")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(200);
+    assert.equal(draftList.body.data.length, 1);
+    assert.equal(draftList.body.data[0].story, undefined);
+    await request(app)
+      .get(`/api/admin/applications/${draft._id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(404);
+
+    const detail = await request(app)
+      .get(`/api/admin/applications/${injectedApplicant._id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(200);
+    assert.equal(detail.body.data.story.whyJoin, "I want to join this fellowship to build professional confidence and direction.");
+    assert.equal(JSON.stringify(detail.body).includes("accessTokenHash"), false);
+    assert.equal(JSON.stringify(detail.body).includes("resumeTokenHash"), false);
+    assert.equal(detail.body.data.personalDetails.email, "formula@example.com");
+
+    const note = await request(app)
+      .post(`/api/admin/applications/${injectedApplicant._id}/notes`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ content: "Internal coordination only; applicant requested a follow-up call." })
+      .expect(201);
+    const noteId = note.body.data._id;
+    await request(app)
+      .patch(`/api/admin/applications/${injectedApplicant._id}/notes/${noteId}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ content: "Updated internal coordination note." })
+      .expect(200);
+    const notedDetail = await request(app)
+      .get(`/api/admin/applications/${injectedApplicant._id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(200);
+    assert.equal(notedDetail.body.data.internalNotes[0].content, "Updated internal coordination note.");
+    const noteLog = await waitForSystemLog(`/api/admin/applications/${injectedApplicant._id}/notes`);
+    assert.equal(JSON.stringify(noteLog.metadata).includes("requested a follow-up"), false);
+    await waitForSystemLog(`/api/admin/applications/${injectedApplicant._id}/notes/${noteId}`);
+
+    const exportResponse = await request(app)
+      .get(`/api/admin/applications/export?cycle=${cycle._id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(200);
+    const csv = exportResponse.text;
+    assert.match(exportResponse.headers["content-type"], /text\/csv/);
+    assert.match(csv, /'="?HYPERLINK|"'=HYPERLINK/);
+    assert.equal(csv.includes("Updated internal coordination note"), false);
+    assert.equal(csv.includes("draft@example.com"), false);
+    assert.equal(csv.includes(String(injectedApplicant._id)), false);
+    assert.equal(csv.includes("accessTokenHash"), false);
+    const exportLog = await SystemLog.findOne({ action: "APPLICATION_EXPORT_CSV" }).sort({ createdAt: -1 });
+    assert.ok(exportLog);
+    assert.equal(exportLog.metadata.recordCount, 2);
+    assert.equal(JSON.stringify(exportLog.toObject()).includes("formula@example.com"), false);
+    assert.equal(exportLog.route, "/api/admin/applications/export");
+    assert.ok(second._id);
+  });
+
+  test("admissions enforces assigned reviews, immutable revisions, decisions, capacity, and deduplicated applicant communications", async (t) => {
+    if (!requireDatabase(t)) return;
+    const admin = await createUser({ name: "Admissions Admin", email: "admissions-admin@example.com", role: "admin" });
+    const reviewer = await createUser({ name: "Admissions Reviewer", email: "admissions-reviewer@example.com", role: "adminManager" });
+    const otherReviewer = await createUser({ name: "Other Reviewer", email: "other-reviewer@example.com", role: "adminManager" });
+    const mentor = await createUser({ name: "Admissions Mentor", email: "admissions-mentor@example.com", role: "mentor" });
+    const cohort = await Cohort.create({ title: "Admissions Cohort", status: "active" });
+    const cycle = await ApplicationCycle.create({
+      name: "Admissions Cycle", cohort: cohort._id, slug: "admissions-cycle", maximumAdmissions: 1,
+      applicationsOpenAt: new Date(Date.now() - 86400000), applicationsCloseAt: new Date(Date.now() + 86400000),
+      timezone: "Africa/Juba", publicationStatus: "published", applicationStatus: "automatic", createdBy: admin._id, updatedBy: admin._id
+    });
+    const createApplication = (suffix) => FellowshipApplication.create({
+      applicationCycle: cycle._id, cohort: cohort._id, applicationReference: `BYBS-ADM-${suffix}`,
+      emailNormalized: `${suffix.toLowerCase()}@example.com`, status: "submitted", submittedAt: new Date(),
+      personalDetails: { firstName: suffix, lastName: "Applicant", email: `${suffix.toLowerCase()}@example.com`, phone: "+211912345678", country: "South Sudan", city: "Juba", ageRange: "25-34", occupation: "Developer", currentStageOfLife: "Building a professional path." },
+      story: { whyJoin: "I want to build useful skills.", growthGoals: "I want clear professional growth.", currentChallenge: "I am working through a transition.", communityContribution: "I will support my peers." },
+      preferences: { availabilityConfirmed: true, computerAccess: "shared", internetReadiness: "limited" }, consent: { accuracyConfirmed: true, dataProcessingConsent: true, contactConsent: true }
+    });
+    const first = await createApplication("FIRST");
+    const [{ token: adminToken }, { token: reviewerToken }, { token: otherToken }, { token: mentorToken }] = await Promise.all([
+      login(admin.email, "TempPass123!"), login(reviewer.email, "TempPass123!"), login(otherReviewer.email, "TempPass123!"), login(mentor.email, "TempPass123!")
+    ]);
+    await request(app).put(`/api/application-cycles/${cycle._id}/criteria`).set("Authorization", `Bearer ${adminToken}`).send({ criteria: cycle.assessmentCriteria.map((item) => ({ ...item.toObject(), weight: item.key === "motivation" ? 30 : item.key === "growthGoals" ? 10 : item.weight })) }).expect(200);
+    const secondApplicant = await createApplication("SECOND");
+    await request(app).put(`/api/admin/applications/${first._id}/reviewers`).set("Authorization", `Bearer ${adminToken}`).send({ reviewerIds: [reviewer._id] }).expect(200);
+    assert.equal((await FellowshipApplication.findById(first._id)).status, "underReview");
+    assert.equal((await FellowshipApplication.findById(first._id)).statusHistory.at(-1).actor.toString(), admin._id.toString());
+    await assert.rejects(FellowshipApplication.create({
+      applicationCycle: cycle._id, cohort: cohort._id, applicationReference: "BYBS-ADM-DUPLICATE",
+      emailNormalized: first.emailNormalized, status: "accepted",
+      personalDetails: first.personalDetails.toObject()
+    }), (error) => error.code === 11000);
+    await request(app).get(`/api/admin/applications/${first._id}`).set("Authorization", `Bearer ${reviewerToken}`).expect(200);
+    await request(app).get(`/api/admin/applications/${first._id}`).set("Authorization", `Bearer ${otherToken}`).expect(404);
+    await request(app).get(`/api/admin/applications/${first._id}/reviews`).set("Authorization", `Bearer ${mentorToken}`).expect(403);
+    const confidential = await request(app).get(`/api/admin/applications/${first._id}`).set("Authorization", `Bearer ${reviewerToken}`).expect(200);
+    assert.equal(confidential.body.data.internalNotes, undefined);
+    await request(app).get("/api/admin/applications/export").set("Authorization", `Bearer ${reviewerToken}`).expect(403);
+    await request(app).post(`/api/admin/applications/${first._id}/notes`).set("Authorization", `Bearer ${reviewerToken}`).send({ content: "Reviewer should not write admin notes" }).expect(403);
+
+    const criteria = (await ApplicationCycle.findById(cycle._id)).assessmentCriteria;
+    const incompleteScores = criteria.map((item, index) => ({ key: item.key, ...(index ? { score: 5 } : {}), comment: "Private reviewer comment" }));
+    await request(app).put(`/api/admin/applications/${first._id}/reviews/draft`).set("Authorization", `Bearer ${reviewerToken}`).send({ scores: incompleteScores, recommendation: "shortlist", overallComment: "Confidential assessment details." }).expect(200);
+    await request(app).post(`/api/admin/applications/${first._id}/reviews/submit`).set("Authorization", `Bearer ${reviewerToken}`).expect(409);
+    const completeScores = criteria.map((item) => ({ key: item.key, score: item.key === "motivation" ? 4 : 5, comment: "Confidential reviewer comment." }));
+    await request(app).put(`/api/admin/applications/${first._id}/reviews/draft`).set("Authorization", `Bearer ${reviewerToken}`).send({ scores: completeScores, recommendation: "shortlist", overallComment: "Do not include in applicant communications." }).expect(200);
+    const submittedReview = await request(app).post(`/api/admin/applications/${first._id}/reviews/submit`).set("Authorization", `Bearer ${reviewerToken}`).expect(200);
+    assert.equal(submittedReview.body.data.overallScore, 94);
+    assert.equal(submittedReview.body.data.criteriaVersion, 2);
+    assert.equal((await request(app).get(`/api/admin/applications/${first._id}/reviews`).set("Authorization", `Bearer ${otherToken}`).expect(404)).body.data, undefined);
+    await request(app).put(`/api/application-cycles/${cycle._id}/criteria`).set("Authorization", `Bearer ${adminToken}`).send({ criteria }).expect(409);
+
+    await request(app).put(`/api/admin/applications/${first._id}/reviews/draft`).set("Authorization", `Bearer ${reviewerToken}`).send({ scores: completeScores, recommendation: "waitlist", overallComment: "Revision two." }).expect(200);
+    const revisionTwo = await request(app).post(`/api/admin/applications/${first._id}/reviews/submit`).set("Authorization", `Bearer ${reviewerToken}`).expect(200);
+    assert.equal(revisionTwo.body.data.revision, 2);
+    assert.equal(revisionTwo.body.data.supersedes.toString(), submittedReview.body.data._id);
+    assert.equal(await ApplicationReview.countDocuments({ application: first._id, status: "submitted" }), 2);
+    await request(app).get("/api/admin/applications/selection").set("Authorization", `Bearer ${adminToken}`).expect(400);
+    const selection = await request(app).get(`/api/admin/applications/selection?cycle=${cycle._id}&reviewStatus=completed&minScore=94&maxScore=94`).set("Authorization", `Bearer ${adminToken}`).expect(200);
+    assert.equal(selection.body.meta.total, 1);
+    assert.equal(selection.body.data[0].reviewSummary.averageScore, 94);
+    const admissionsOverview = await request(app).get(`/api/admin/applications/admissions-overview?cycle=${cycle._id}`).set("Authorization", `Bearer ${adminToken}`).expect(200);
+    assert.equal(admissionsOverview.body.data.counts.completedReviews, 1);
+    assert.equal(admissionsOverview.body.data.reviewerWorkload.find((item) => item.reviewerId === String(reviewer._id)).completed, 1);
+
+    await request(app).post(`/api/admin/applications/${first._id}/decision`).set("Authorization", `Bearer ${reviewerToken}`).send({ status: "shortlisted", reason: "Reviewer cannot decide." }).expect(403);
+    await request(app).post(`/api/admin/applications/${first._id}/decision`).set("Authorization", `Bearer ${adminToken}`).send({ status: "shortlisted", reason: "Advance for committee discussion." }).expect(200);
+    const preview = await request(app).get(`/api/admin/applications/communications/preview?applicationId=${first._id}&type=shortlisted`).set("Authorization", `Bearer ${adminToken}`).expect(200);
+    assert.equal(JSON.stringify(preview.body).includes("Confidential reviewer comment"), false);
+    assert.equal(JSON.stringify(preview.body).includes("94"), false);
+    const sent = await request(app).post("/api/admin/applications/communications").set("Authorization", `Bearer ${adminToken}`).send({ applicationIds: [first._id], type: "shortlisted", confirm: true, operationKey: "admissions-operation-0001" }).expect(202);
+    assert.ok(["sent", "notConfigured", "failed"].includes(sent.body.data[0].status));
+    const attemptCount = sent.body.data[0].attempts;
+    const replay = await request(app).post("/api/admin/applications/communications").set("Authorization", `Bearer ${adminToken}`).send({ applicationIds: [first._id], type: "shortlisted", confirm: true, operationKey: "admissions-operation-0001" }).expect(202);
+    assert.equal(replay.body.data[0].attempts, attemptCount);
+    assert.equal(await ApplicationCommunication.countDocuments({ application: first._id }), 1);
+    const unconfirmed = await request(app).post("/api/admin/applications/communications").set("Authorization", `Bearer ${adminToken}`).send({ applicationIds: [first._id], type: "shortlisted", confirm: false, operationKey: "admissions-operation-0002" }).expect(400);
+    assert.equal(unconfirmed.status, 400);
+
+    await request(app).post(`/api/admin/applications/${first._id}/decision`).set("Authorization", `Bearer ${adminToken}`).send({ status: "accepted", reason: "Selected within the configured capacity." }).expect(200);
+    await request(app).post(`/api/admin/applications/${secondApplicant._id}/decision`).set("Authorization", `Bearer ${adminToken}`).send({ status: "accepted", reason: "Capacity test." }).expect(409);
+    const override = await request(app).post(`/api/admin/applications/${secondApplicant._id}/decision`).set("Authorization", `Bearer ${adminToken}`).send({ status: "accepted", reason: "Explicit approved capacity override.", confirmCapacityOverride: true }).expect(200);
+    assert.equal(override.body.data.status, "accepted");
+    assert.equal((await FellowshipApplication.findById(first._id)).story.whyJoin, "I want to build useful skills.");
+    const decisionLog = await waitForSystemLog(`/api/admin/applications/${first._id}/decision`);
+    assert.equal(JSON.stringify(decisionLog.metadata).includes("Confidential"), false);
   });
 
   test("admin mentee views separate suspended and removed accounts without changing records", async (t) => {

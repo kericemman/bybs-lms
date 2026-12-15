@@ -22,6 +22,11 @@ import {
 export const adminNavItems = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/cohorts", label: "Cohorts", icon: BookOpen, group: "program", groupLabel: "Program setup" },
+  { href: "/applications", label: "Applications", icon: ClipboardList, group: "applications", groupLabel: "Fellowship applications" },
+  { href: "/applications/all", label: "All applications", icon: Users, group: "applications" },
+  { href: "/applications/selection", label: "Selection", icon: ClipboardList, roles: ["admin", "superAdmin"], group: "applications" },
+  { href: "/application-criteria", label: "Assessment criteria", icon: FileText, roles: ["admin", "superAdmin"], group: "applications" },
+  { href: "/application-cycles", label: "Application cycles", icon: CalendarClock, group: "applications" },
   { href: "/modules", label: "Modules", icon: PackageOpen, group: "program" },
   { href: "/sessions", label: "Sessions", icon: CalendarClock, group: "program" },
   { href: "/resources", label: "Resources", icon: FileText, group: "program" },

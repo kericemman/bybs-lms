@@ -5,6 +5,12 @@ import { useAuth } from "./auth/AuthContext.jsx";
 import { ProtectedRoute } from "./auth/ProtectedRoute.jsx";
 import { AdminLayout } from "./layouts/AdminLayout.jsx";
 import { AdminManagersPage } from "./pages/AdminManagersPage.jsx";
+import { ApplicationCyclesPage } from "./pages/ApplicationCyclesPage.jsx";
+import { ApplicationsOverviewPage } from "./pages/ApplicationsOverviewPage.jsx";
+import { ApplicationsListPage } from "./pages/ApplicationsListPage.jsx";
+import { ApplicationDetailPage } from "./pages/ApplicationDetailPage.jsx";
+import { ApplicationSelectionPage } from "./pages/ApplicationSelectionPage.jsx";
+import { AssessmentCriteriaPage } from "./pages/AssessmentCriteriaPage.jsx";
 import { AssignmentsPage } from "./pages/AssignmentsPage.jsx";
 import { AnnouncementsPage } from "./pages/AnnouncementsPage.jsx";
 import { BetaApplicationsPage } from "./pages/BetaApplicationsPage.jsx";
@@ -26,7 +32,7 @@ import { SettingsPage } from "./pages/SettingsPage.jsx";
 import { StudentsPage } from "./pages/StudentsPage.jsx";
 import { SupportPage } from "./pages/SupportPage.jsx";
 import { SystemLogsPage } from "./pages/SystemLogsPage.jsx";
-import { hasRole } from "./utils/permissions.js";
+import { ADMIN_PORTAL_ROLES, hasRole } from "./utils/permissions.js";
 
 function RoleGate({ roles, children }) {
   const { user } = useAuth();
@@ -52,6 +58,12 @@ export default function App() {
                   <Routes>
                     <Route element={<DashboardPage />} path="/" />
                     <Route element={<CohortsPage />} path="/cohorts" />
+                    <Route element={<RoleGate roles={ADMIN_PORTAL_ROLES}><ApplicationsOverviewPage /></RoleGate>} path="/applications" />
+                    <Route element={<RoleGate roles={ADMIN_PORTAL_ROLES}><ApplicationsListPage /></RoleGate>} path="/applications/all" />
+                    <Route element={<RoleGate roles={["admin", "superAdmin"]}><ApplicationSelectionPage /></RoleGate>} path="/applications/selection" />
+                    <Route element={<RoleGate roles={ADMIN_PORTAL_ROLES}><ApplicationDetailPage /></RoleGate>} path="/applications/:id" />
+                    <Route element={<ApplicationCyclesPage />} path="/application-cycles" />
+                    <Route element={<RoleGate roles={["admin", "superAdmin"]}><AssessmentCriteriaPage /></RoleGate>} path="/application-criteria" />
                     <Route element={<ModulesPage />} path="/modules" />
                     <Route element={<SessionsPage />} path="/sessions" />
                     <Route element={<ResourcesPage />} path="/resources" />

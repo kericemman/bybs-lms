@@ -1,4 +1,6 @@
 import { Assignment } from "../models/Assignment.js";
+import { ApplicationCycle } from "../models/ApplicationCycle.js";
+import { FellowshipApplication } from "../models/FellowshipApplication.js";
 import { Cohort } from "../models/Cohort.js";
 import { Discussion } from "../models/Discussion.js";
 import { MentorQuestion } from "../models/MentorQuestion.js";
@@ -63,18 +65,20 @@ export const deleteCohort = asyncHandler(async (req, res) => {
     throw new ApiError(404, "Cohort not found");
   }
 
-  const [userCount, moduleCount, sessionCount, resourceCount, discussionCount, assignmentCount, mentorQuestionCount] = await Promise.all([
+  const [userCount, moduleCount, sessionCount, resourceCount, discussionCount, assignmentCount, mentorQuestionCount, applicationCycleCount, fellowshipApplicationCount] = await Promise.all([
     User.countDocuments({ cohort: cohort._id, status: { $ne: "removed" } }),
     Module.countDocuments({ cohort: cohort._id }),
     Session.countDocuments({ cohort: cohort._id }),
     Resource.countDocuments({ cohort: cohort._id }),
     Discussion.countDocuments({ cohort: cohort._id }),
     Assignment.countDocuments({ cohort: cohort._id }),
-    MentorQuestion.countDocuments({ cohort: cohort._id })
+    MentorQuestion.countDocuments({ cohort: cohort._id }),
+    ApplicationCycle.countDocuments({ cohort: cohort._id }),
+    FellowshipApplication.countDocuments({ cohort: cohort._id })
   ]);
 
   const linkedRecords =
-    userCount + moduleCount + sessionCount + resourceCount + discussionCount + assignmentCount + mentorQuestionCount;
+    userCount + moduleCount + sessionCount + resourceCount + discussionCount + assignmentCount + mentorQuestionCount + applicationCycleCount + fellowshipApplicationCount;
 
   if (linkedRecords > 0) {
     throw new ApiError(409, "This cohort has linked records. Archive it instead of deleting it.");

@@ -2,6 +2,9 @@ import { app } from "./app.js";
 import { connectDatabase, stopDatabase } from "./config/database.js";
 import { env } from "./config/env.js";
 import { ensureSuperAdmin } from "./services/adminSeedService.js";
+import { ensureFellowshipApplicationIndexes } from "./models/FellowshipApplication.js";
+import { ApplicationReview } from "./models/ApplicationReview.js";
+import { ApplicationCommunication } from "./models/ApplicationCommunication.js";
 import { startAssignmentReminderScheduler } from "./services/assignmentReminderService.js";
 import { startSessionReminderScheduler } from "./services/sessionReminderService.js";
 
@@ -26,6 +29,9 @@ async function shutdown(signal) {
 
 async function bootstrap() {
   await connectDatabase();
+  await ensureFellowshipApplicationIndexes();
+  await ApplicationReview.createIndexes();
+  await ApplicationCommunication.createIndexes();
   await ensureSuperAdmin();
   const stopSessionReminders = startSessionReminderScheduler();
   const stopAssignmentReminders = startAssignmentReminderScheduler();

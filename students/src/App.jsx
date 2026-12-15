@@ -5,6 +5,7 @@ import { ProtectedRoute } from "./auth/ProtectedRoute.jsx";
 import { StudentLayout } from "./layouts/StudentLayout.jsx";
 import { AdminAccessRedirect } from "./pages/AdminAccessRedirect.jsx";
 import { AssignmentsPage } from "./pages/AssignmentsPage.jsx";
+import { FellowshipApplicationPage, FellowshipApplicationResumePage } from "./pages/FellowshipApplicationPage.jsx";
 import { BookingsPage } from "./pages/BookingsPage.jsx";
 import { CertificatesPage } from "./pages/CertificatesPage.jsx";
 import { DashboardPage } from "./pages/DashboardPage.jsx";
@@ -28,6 +29,8 @@ export default function App() {
         <GlobalLoader />
         <Routes>
           <Route element={<PublicPage />} path="/" />
+          <Route element={<FellowshipApplicationResumePage />} path="/apply/resume" />
+          <Route element={<FellowshipApplicationPage />} path="/apply/:slug" />
           <Route element={<VerifyCertificatePage />} path="/verify-certificate/:code" />
           <Route element={<VerifyCertificatePage />} path="/v/:code" />
           <Route element={<LoginPage />} path="/login" />

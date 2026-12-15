@@ -2,6 +2,8 @@ import path from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 import { connectDatabase, stopDatabase } from "../config/database.js";
 import { Assignment } from "../models/Assignment.js";
+import { ApplicationCycle } from "../models/ApplicationCycle.js";
+import { FellowshipApplication } from "../models/FellowshipApplication.js";
 import { BetaApplication } from "../models/BetaApplication.js";
 import { BetaFeedback } from "../models/BetaFeedback.js";
 import { Booking } from "../models/Booking.js";
@@ -114,6 +116,8 @@ async function archiveProgramReset() {
   const collections = [
     { key: "users-mentors-mentees", model: User, filter: programUserFilter },
     { key: "cohorts", model: Cohort, filter: {} },
+    { key: "application-cycles", model: ApplicationCycle, filter: {} },
+    { key: "fellowship-applications", model: FellowshipApplication, filter: {} },
     { key: "modules", model: Module, filter: {} },
     { key: "sessions", model: Session, filter: {} },
     { key: "resources", model: Resource, filter: {} },

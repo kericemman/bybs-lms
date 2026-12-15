@@ -18,6 +18,7 @@ All portals use the same API and database. The backend owns:
 
 - Authentication and role-based access
 - Users, cohorts, modules, sessions, resources, assignments, and submissions
+- Fellowship application-cycle configuration separate from cohort lifecycle state
 - Mentor availability and bookings
 - Support tickets, reports, notifications, and system logs
 - Progress and ranking calculations
@@ -61,6 +62,9 @@ The admin portal now has routes and backend-backed sections for:
 - System logs
 - Settings
 - Profile
+- Application cycles (public fellowship opportunity configuration)
+
+Application cycle records reference an existing cohort and independently control publication and date-based application availability. Anonymous applicants and drafts live in a separate `FellowshipApplication` collection and do not create LMS users. The admin Applications workspace provides aggregate overview, paginated summaries, submitted application details, private internal notes, and filtered CSV export. See [Application Cycle Configuration](./APPLICATION_CYCLE_ARCHITECTURE.md) for lifecycle, privacy boundaries, APIs, and scope limits.
 
 The setup-critical chain is now represented in the UI:
 

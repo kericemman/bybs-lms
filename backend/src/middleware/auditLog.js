@@ -43,12 +43,23 @@ export function auditAdminAction(req, res, next) {
   res.on("finish", () => {
     if (!shouldAudit(req)) return;
 
+    const isApplicationCycleAction = req.originalUrl?.startsWith("/api/application-cycles");
+    const isApplicationManagementAction = req.originalUrl?.startsWith("/api/admin/applications");
     const metadata = {
       method: req.method,
       path: req.originalUrl,
       params: sanitize(req.params),
       query: sanitize(req.query),
-      body: sanitize(req.body),
+      body: isApplicationManagementAction
+        ? { changedFields: Object.keys(req.body || {}).filter((key) => !SENSITIVE_KEYS.has(key.toLowerCase())) }
+        : isApplicationCycleAction
+        ? {
+            changedFields: Object.keys(req.body || {}).filter((key) => !SENSITIVE_KEYS.has(key.toLowerCase())),
+            cohort: req.body?.cohort,
+            publicationStatus: req.body?.publicationStatus,
+            applicationStatus: req.body?.applicationStatus
+          }
+        : sanitize(req.body),
       targetId: req.params?.id,
       file: req.file
         ? sanitize({

@@ -17,6 +17,14 @@ export const api = createApiClient({
 });
 
 export const studentApi = {
+  listPublicApplicationCycles: () => api.get("/public/application-cycles"),
+  getPublicApplicationCycle: (slug) => api.get(`/public/application-cycles/${encodeURIComponent(slug)}`),
+  startFellowshipApplication: (slug, payload) => api.post(`/public/applications/${encodeURIComponent(slug)}/start`, payload),
+  saveFellowshipDraft: (payload, accessToken) => api.patch("/public/applications/draft", payload, { headers: { Authorization: `Bearer ${accessToken}` } }),
+  getFellowshipDraft: (accessToken) => api.get("/public/applications/draft", { headers: { Authorization: `Bearer ${accessToken}` } }),
+  requestFellowshipResumeLink: (slug, email) => api.post(`/public/applications/${encodeURIComponent(slug)}/resume`, { email }),
+  verifyFellowshipApplicationEmail: (token) => api.post("/public/applications/verify-email", { token }),
+  submitFellowshipApplication: (accessToken, payload) => api.post("/public/applications/submit", payload, { headers: { Authorization: `Bearer ${accessToken}` } }),
   dashboard: () => api.get("/student/dashboard"),
   globalSearch: (filters = {}) => api.get(`/student/search${toQueryString({ limit: 20, ...filters })}`),
   listModules: (filters = {}) => api.get(`/student/modules${toQueryString({ limit: 100, ...filters })}`),
