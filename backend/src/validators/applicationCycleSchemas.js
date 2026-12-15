@@ -34,7 +34,7 @@ const applicationCycleFields = {
   fellowshipEndAt: z.preprocess(emptyToUndefined, dateSchema.optional()),
   sessionSchedule: z.array(sessionSchema).max(7),
   timezone: z.string().trim().min(1).max(80).refine(validTimezone, "Choose a valid IANA timezone"),
-  eligibilityInfo: z.preprocess(emptyToUndefined, z.string().trim().max(3000).optional()),
+  eligibilityInfo: z.preprocess(emptyToUndefined, z.string().trim().max(12000).optional()),
   maximumAdmissions: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(100000).optional()),
   publicationStatus: z.enum(["draft", "published", "archived"]),
   applicationStatus: z.enum(["automatic", "closed"])

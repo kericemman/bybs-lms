@@ -6,6 +6,7 @@ import { effectiveApplicationStatus, publicApplicationCycle } from "../services/
 import { ApiError } from "../utils/apiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { getPagination, paginatedResponse } from "../utils/pagination.js";
+import { sanitizeRichText } from "../utils/sanitizeRichText.js";
 
 function escapeRegex(value = "") {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -104,7 +105,12 @@ export const createApplicationCycle = asyncHandler(async (req, res) => {
   validateMergedDates(req.body);
 
   try {
-    const cycle = await ApplicationCycle.create({ ...req.body, createdBy: req.user._id, updatedBy: req.user._id });
+    const cycle = await ApplicationCycle.create({
+      ...req.body,
+      eligibilityInfo: sanitizeRichText(req.body.eligibilityInfo || ""),
+      createdBy: req.user._id,
+      updatedBy: req.user._id
+    });
     await cycle.populate(["cohort", "createdBy", "updatedBy"]);
     res.status(201).json({ data: withEffectiveStatus(cycle) });
   } catch (error) {
@@ -119,7 +125,9 @@ export const updateApplicationCycle = asyncHandler(async (req, res) => {
 
   const candidate = { ...cycle.toObject(), ...req.body };
   validateMergedDates(candidate);
-  Object.assign(cycle, req.body, { updatedBy: req.user._id });
+  const updates = { ...req.body };
+  if (Object.hasOwn(updates, "eligibilityInfo")) updates.eligibilityInfo = sanitizeRichText(updates.eligibilityInfo || "");
+  Object.assign(cycle, updates, { updatedBy: req.user._id });
 
   try {
     await cycle.save();

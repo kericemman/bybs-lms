@@ -62,9 +62,11 @@ function PublicCycle({ cycle }) {
           {cycle.sessionSchedule.map(({ day, startsAt, endsAt }) => `${day[0].toUpperCase()}${day.slice(1)}, ${startsAt}–${endsAt}`).join(" · ")} ({cycle.timezone})
         </p>
       ) : null}
-      {cycle.eligibilityInfo ? <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-bybs-body">{cycle.eligibilityInfo}</p> : null}
+      <Button as="a" className="mt-4" href={`/eligibility/${encodeURIComponent(cycle.slug)}`} icon={BookOpenCheck} variant="secondary">
+        View Eligibility Requirement
+      </Button>
       {isOpen ? (
-        <Button as="a" className="mt-5" href={`/apply/${encodeURIComponent(cycle.slug)}`} icon={ArrowRight}>
+        <Button as="a" className="ml-2 mt-4" href={`/apply/${encodeURIComponent(cycle.slug)}`} icon={ArrowRight}>
           Apply
         </Button>
       ) : null}

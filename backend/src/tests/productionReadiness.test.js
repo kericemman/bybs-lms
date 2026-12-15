@@ -203,7 +203,7 @@ describe("production readiness controls", () => {
       fellowshipEndAt: "2027-05-01T00:00:00.000Z",
       sessionSchedule: [{ day: "saturday", startsAt: "14:00", endsAt: "16:00" }],
       timezone: "Africa/Harare",
-      eligibilityInfo: "Applicants should be committed to the program.",
+      eligibilityInfo: "<h2>Who can apply?</h2><p>Applicants should be <strong>committed</strong> to the program.</p><script>alert('unsafe')</script>",
       maximumAdmissions: 40
     };
 
@@ -243,6 +243,9 @@ describe("production readiness controls", () => {
     assert.equal(upcomingResponse.body.data[0].createdBy, undefined);
     const publicDetail = await request(app).get("/api/public/application-cycles/professional-growth-fellowship").expect(200);
     assert.equal(publicDetail.body.data.status, "upcoming");
+    assert.match(publicDetail.body.data.eligibilityInfo, /<strong>committed<\/strong>/);
+    assert.equal(publicDetail.body.data.eligibilityInfo.includes("<script>"), false);
+    assert.equal(publicDetail.body.data.eligibilityInfo.includes("alert('unsafe')"), false);
 
     await request(app)
       .patch(`/api/application-cycles/${cycle._id}`)

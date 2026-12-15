@@ -16,6 +16,7 @@ export * from "./components/ProfileWorkspace.jsx";
 export * from "./components/ProgressBar.jsx";
 export * from "./components/PwaStatus.jsx";
 export * from "./components/PublicGatewayPage.jsx";
+export * from "./components/PublicPageLoader.jsx";
 export * from "./components/QuickAction.jsx";
 export * from "./components/RichTextEditor.jsx";
 export * from "./components/SectionHeader.jsx";

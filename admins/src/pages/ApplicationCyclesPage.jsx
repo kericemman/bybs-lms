@@ -1,6 +1,6 @@
 import { Archive, Eye, Plus, Save, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Button, Card, DataTable, PageHeader, StatusBadge } from "@bybs/shared";
+import { Button, Card, DataTable, PageHeader, RichTextEditor, SafeHtml, StatusBadge } from "@bybs/shared";
 import { FilterBar } from "../components/FilterBar.jsx";
 import { FormField, inputClassName, textAreaClassName } from "../components/FormField.jsx";
 import { adminApi } from "../services/api.js";
@@ -244,8 +244,8 @@ export function ApplicationCyclesPage() {
                 </FormField>
               </div>
               <div className="sm:col-span-2">
-                <FormField label="Eligibility information">
-                  <textarea className={textAreaClassName} maxLength={3000} onChange={(event) => setForm((current) => ({ ...current, eligibilityInfo: event.target.value }))} value={form.eligibilityInfo} />
+                <FormField hint="These requirements appear on the public eligibility page. Use headings, lists, and links to make them easy to scan." label="Eligibility requirements">
+                  <RichTextEditor id="application-cycle-eligibility" minHeightClassName="min-h-40" onChange={(eligibilityInfo) => setForm((current) => ({ ...current, eligibilityInfo }))} placeholder="Describe who can apply and any requirements they should meet." value={form.eligibilityInfo} />
                 </FormField>
               </div>
               <div className="sm:col-span-2">
@@ -286,7 +286,7 @@ export function ApplicationCyclesPage() {
               <p className="text-sm text-bybs-body">Closes {form.applicationsCloseAt || "not set"}</p>
               {form.fellowshipStartAt || form.fellowshipEndAt ? <p className="mt-3 text-sm text-bybs-body">Fellowship dates: {form.fellowshipStartAt || "not set"} – {form.fellowshipEndAt || "not set"}</p> : null}
               {form.sessionSchedule.length ? <p className="mt-3 text-sm text-bybs-body">Sessions: {form.sessionSchedule.map(({ day, startsAt, endsAt }) => `${displayDay(day)} ${startsAt}-${endsAt}`).join(" · ")}</p> : null}
-              {form.eligibilityInfo ? <><p className="mt-4 text-sm font-semibold text-bybs-navy">Eligibility</p><p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-bybs-body">{form.eligibilityInfo}</p></> : null}
+              {form.eligibilityInfo ? <><p className="mt-4 text-sm font-semibold text-bybs-navy">Eligibility</p><SafeHtml className="mt-1 text-sm leading-6 text-bybs-body [&_h2]:mt-3 [&_h2]:font-semibold [&_h2]:text-bybs-navy [&_h3]:mt-3 [&_h3]:font-semibold [&_h3]:text-bybs-blue [&_ol]:ml-5 [&_ol]:list-decimal [&_p]:my-2 [&_ul]:ml-5 [&_ul]:list-disc" html={form.eligibilityInfo} /></> : null}
               <p className="mt-4 text-xs text-bybs-muted">This cycle remains unpublished until you publish it from the list.</p>
             </aside>
           </form>
@@ -319,7 +319,7 @@ export function ApplicationCyclesPage() {
             <p className="mt-4 text-sm font-semibold text-bybs-navy">Application status: {previewCycle.effectiveStatus}</p>
             {applicationWindow(previewCycle)}
             {previewCycle.sessionSchedule?.length ? <p className="mt-3 text-sm text-bybs-body">Sessions: {previewCycle.sessionSchedule.map(({ day, startsAt, endsAt }) => `${displayDay(day)} ${startsAt}-${endsAt}`).join(" · ")} ({previewCycle.timezone})</p> : null}
-            {previewCycle.eligibilityInfo ? <p className="mt-4 whitespace-pre-wrap text-sm leading-6 text-bybs-body">{previewCycle.eligibilityInfo}</p> : null}
+            {previewCycle.eligibilityInfo ? <SafeHtml className="mt-4 text-sm leading-6 text-bybs-body [&_h2]:mt-3 [&_h2]:font-semibold [&_h2]:text-bybs-navy [&_h3]:mt-3 [&_h3]:font-semibold [&_h3]:text-bybs-blue [&_ol]:ml-5 [&_ol]:list-decimal [&_p]:my-2 [&_ul]:ml-5 [&_ul]:list-disc" html={previewCycle.eligibilityInfo} /> : null}
             <div className="mt-6 flex justify-end"><Button onClick={() => setPreviewCycle(null)} type="button" variant="secondary">Close preview</Button></div>
           </div>
         </div>

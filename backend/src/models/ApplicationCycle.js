@@ -38,7 +38,7 @@ const applicationCycleSchema = new mongoose.Schema(
     fellowshipEndAt: { type: Date },
     sessionSchedule: { type: [sessionScheduleSchema], default: [] },
     timezone: { type: String, trim: true, default: "Africa/Harare", maxlength: 80 },
-    eligibilityInfo: { type: String, trim: true, maxlength: 3000, default: "" },
+    eligibilityInfo: { type: String, trim: true, maxlength: 12000, default: "" },
     maximumAdmissions: { type: Number, min: 1, max: 100000 },
     assessmentCriteria: { type: [assessmentCriterionSchema], default: () => DEFAULT_ASSESSMENT_CRITERIA.map((item) => ({ ...item })) },
     criteriaVersion: { type: Number, min: 1, default: 1 },
